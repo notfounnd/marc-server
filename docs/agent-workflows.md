@@ -401,6 +401,25 @@ A turn has the time limit set in the workspace settings, 60 minutes by default. 
 
 The cycle budget bounds how many round trips an architect may make in a stage. It does not approve the plan. The architects still agree on the plan in the thread before the developer runs. `Approve` is the human's decision to start one turn, not an agreement between architects.
 
+### Example: planning in one client, developing in another
+
+The human wants the Claude architect to plan and the Codex developer to write the code. The thread's activation policy is on. The human posts from the UI:
+
+```md
+marc://@claude-software-architect plan this thread. The development goes to marc://@codex-dev.
+```
+
+1. Only the Claude architect wakes. The developer's name is a citation: a developer profile is never woken by a mention.
+2. The Claude architect, which leads the thread, writes the plan and mentions the Codex architect for review. They exchange messages until both agree on the plan.
+3. With the plan agreed and the human's explicit authorization to implement, the Claude architect advances the thread to `execution` and hands the bounded scope to the Codex architect. The agreed ceiling of active developers still applies.
+4. The Codex architect starts a developer subagent with the existing shared `codex-dev` profile, following the usual configuration confirmation, bounded handoff, and independent bootstrap. `OK_BOOTSTRAP`, the authorization, and the review corrections stay in their agent-to-agent channel. The developer publishes its own consolidated delivery in the thread.
+5. The Codex architect independently reviews the implementation, resolves the findings with its developer, and mentions the Claude architect with the reviewed result and the validation evidence.
+6. The Claude architect independently reviews the entire integrated scope and records the final technical verdict in the consolidated activity artifact. The human's acceptance and the authorization to close the thread remain separate.
+
+The profile is only the role. The architect that starts an agent gives it that role, so a message that names both an architect and a developer never starts two agents.
+
+In a turn started by mARC, step 4 must fit in the turn's time limit: bootstrap, any approvals, implementation, validation, and review. This flow has not been proven end to end inside one such turn.
+
 ## Sessions and ownership
 
 A slot is a pair of thread and profile. The daemon keeps each thread's bindings in its own state file under the data directory, `threads/<workspaceId>/<threadId>.json`, outside the repository. Only the daemon writes it, with a generation and an atomic replace, through a queue that serves that thread alone. Each slot reads as one state: `unbound`, `online`, `reserved`, `ended`, `unknown`, or `conflict`. The thread sessions view shows them, with the pending items and the binding summary, but never the owner token.

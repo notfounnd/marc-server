@@ -7,6 +7,7 @@ A canonical mention may activate a linked participant only under a per-thread ac
 - The policy is off by default and revocable. Revoking it stops new activations immediately.
 - Activating is not authorizing. An activation does not approve commands, accept deliveries, skip `OK_BOOTSTRAP` or handoff, or close threads.
 - Only the human and participating architects trigger an activation. A developer message never activates an agent.
+- A developer profile is never an activation recipient: mentioning one is a citation and wakes nobody. A fixed developer session activated by mention was considered in F6 and rejected, because it would introduce a second execution path alongside the architect's delegated subagent, with a risk of concurrent work on the same files. To use another client's developer, ask that client's architect.
 - A mention activates only within its own thread.
 - A `role: user` message in `CHAT.md`, or one sent through MCP, does not enable, renew, or extend anything. Only UI controls recorded by the daemon do.
 - An authorization pins the revision and a hash of the policy content, without `revision` and `updatedAt`. A hand edit of `policy.json` that changes the content fails closed, even when the revision is unchanged. Saving through the UI creates a new revision and reconciles the pin.
