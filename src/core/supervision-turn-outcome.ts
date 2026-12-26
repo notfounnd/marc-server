@@ -4,6 +4,7 @@ import type {
   FailureReason,
   RunOutcome
 } from "./client-adapters.js";
+import type { TokenTotalsRecord } from "./session-slots.js";
 
 /** How a supervised turn ended: done, or failed with the reason its adapter named. */
 export type TurnEnding =
@@ -15,7 +16,23 @@ export type TurnResult = {
   outcome: SupervisionOutcome;
   /** The session's total cost as this turn reported it. Undefined when the output carried no total. */
   lastCostUsd?: number;
+  /** The thread's running token total as this turn reported it. Undefined keeps the binding's last total. */
+  lastTokenTotal?: TokenTotalsRecord;
 };
+
+/** The end of a turn that failed before any client reported, such as a missing executable, with a readable detail. */
+export function failedTurnResult(
+  reason: FailureReason,
+  detail?: string
+): TurnResult {
+  const outcome: SupervisionOutcome = { denials: 0, failure: reason };
+  if (detail === undefined)
+    return { ending: { status: "failed", reason }, outcome };
+  return {
+    ending: { status: "failed", reason },
+    outcome: { ...outcome, detail }
+  };
+}
 
 /**
  * The cost of one turn. The client reports the session's running total, so a turn that resumes a session

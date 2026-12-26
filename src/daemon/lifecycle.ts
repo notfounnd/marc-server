@@ -2,6 +2,19 @@ import { spawn } from "node:child_process";
 import fs from "node:fs/promises";
 import path from "node:path";
 import type { DaemonConfig, DaemonRuntimeState } from "../core/types.js";
+import {
+  daemonStatePath,
+  readDaemonRuntimeState,
+  removeDaemonRuntimeState
+} from "./runtime-state-file.js";
+
+export {
+  daemonStatePath,
+  patchDaemonRuntimeState,
+  readDaemonRuntimeState,
+  removeDaemonRuntimeState,
+  writeDaemonRuntimeState
+} from "./runtime-state-file.js";
 
 export type DaemonProcessStatus =
   | { status: "stopped"; dataDir: string; statePath: string }
@@ -59,10 +72,6 @@ export type StartDaemonResult = {
   status: Extract<DaemonProcessStatus, { status: "running" }>;
 };
 
-export function daemonStatePath(dataDir: string): string {
-  return path.join(dataDir, "daemon.json");
-}
-
 export function daemonLogPath(dataDir: string): string {
   return path.join(dataDir, "daemon.log");
 }
@@ -87,50 +96,6 @@ export async function getCurrentDaemonFingerprint(): Promise<string> {
       ? (await fs.stat(entrypoint)).mtimeMs
       : 0;
   return [process.execPath, entrypoint, Math.round(entrypointMtime)].join("|");
-}
-
-export async function readDaemonRuntimeState(
-  dataDir: string
-): Promise<DaemonRuntimeState | undefined> {
-  const statePath = daemonStatePath(dataDir);
-  if (!(await pathExists(statePath))) {
-    return undefined;
-  }
-
-  const parsed = JSON.parse(
-    await fs.readFile(statePath, "utf8")
-  ) as Partial<DaemonRuntimeState>;
-  if (parsed.version !== 1 || typeof parsed.pid !== "number") {
-    return undefined;
-  }
-  return parsed as DaemonRuntimeState;
-}
-
-export async function writeDaemonRuntimeState(
-  state: DaemonRuntimeState
-): Promise<void> {
-  await fs.mkdir(state.dataDir, { recursive: true });
-  await fs.writeFile(
-    daemonStatePath(state.dataDir),
-    `${JSON.stringify(state, null, 2)}\n`
-  );
-}
-
-export async function patchDaemonRuntimeState(
-  dataDir: string,
-  patch: Partial<
-    Pick<DaemonRuntimeState, "lastActivityAt" | "activeUiClients" | "leases">
-  >
-): Promise<void> {
-  const state = await readDaemonRuntimeState(dataDir);
-  if (!state) {
-    return;
-  }
-  await writeDaemonRuntimeState({ ...state, ...patch });
-}
-
-export async function removeDaemonRuntimeState(dataDir: string): Promise<void> {
-  await fs.rm(daemonStatePath(dataDir), { force: true });
 }
 
 export function isProcessRunning(pid: number): boolean {

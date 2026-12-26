@@ -1,4 +1,5 @@
 import { createHash, randomUUID } from "node:crypto";
+import { EventEmitter } from "node:events";
 import fs from "node:fs/promises";
 import path from "node:path";
 
@@ -43,6 +44,9 @@ export function threadWriteResource(threadId: string): string {
 export function agentWriteResource(agentId: string): string {
   return `agent:${agentId}`;
 }
+
+/** Emits "contended", with the resource, each time a lock attempt finds the lock held, before it waits to retry. */
+export const writeLockEvents = new EventEmitter();
 
 type LockOwner = {
   pid: number;
@@ -185,6 +189,7 @@ async function acquireWorkspaceWriteLock(
       return heldLock(lockPath, owner, staleAfterMs);
     }
 
+    writeLockEvents.emit("contended", resource);
     await removeStaleLock(lockPath, staleAfterMs);
     await delay(retryDelayMs);
   }

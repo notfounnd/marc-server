@@ -27,7 +27,7 @@ import {
   type WaitingAct
 } from "./thread-activation-waiting.js";
 import {
-  permissionPathOf,
+  permissionRequest,
   supervisionPathOf
 } from "./thread-activation-waiting-model.js";
 import {
@@ -51,7 +51,6 @@ import { approvalWarningOf } from "./thread-activation-status.js";
  * lead change answers without the view, so the panel reloads it after every lead attempt.
  */
 type CardAct = Extract<WaitingAct, { kind: "card" }>;
-type PermissionAct = Extract<WaitingAct, { kind: "permission" }>;
 
 /** A card action names its card by the message and the recipient, which the daemon reads from CHAT.md. */
 function cardRequest(
@@ -62,18 +61,6 @@ function cardRequest(
   return {
     path: supervisionPathOf(workspaceId, threadId, act.action),
     body: { messageId: act.card.messageId, recipient: act.card.recipient }
-  };
-}
-
-/** A permission decision names its request. The daemon accepts only the panel's own decision. */
-function permissionRequest(
-  act: PermissionAct,
-  workspaceId: string,
-  threadId: string
-): { path: string; body: unknown } {
-  return {
-    path: permissionPathOf(workspaceId, threadId, act.requestId),
-    body: { decision: act.decision }
   };
 }
 

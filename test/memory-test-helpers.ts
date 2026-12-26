@@ -328,8 +328,5 @@ function vectorForText(text: string): number[] {
 }
 
 function tokenCount(text: string, tokens: string[]): number {
-  return tokens.reduce((total, token) => {
-    if (!text.includes(token)) return total;
-    return total + 1;
-  }, 0);
+  return tokens.filter((token) => text.includes(token)).length;
 }

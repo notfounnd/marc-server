@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import path from "node:path";
 import type { AgentLaunch } from "../src/core/agent-launch.js";
+import { waitUntil } from "./wait-until.js";
 import type { ThreadResolution } from "../src/core/thread-resolution.js";
 import { workspaceInfoFor } from "../src/core/thread-wait-runtime.js";
 import type { ChatMessage } from "../src/core/types.js";
@@ -46,7 +47,8 @@ export const ROOT = "marc-open-workspace";
 export const WORKSPACE_ID = workspaceInfoFor(ROOT).id;
 export const DATA_DIR = "marc-open-daemon";
 export const PID = 4321;
-export const PROMPT_PREFIX = "You are the mARC profile claude-dev.";
+export const PROMPT_PREFIX =
+  "You are the mARC profile claude-dev, working in thread";
 
 /** The token file the foreground daemon writes into its data directory, as discovery reads it. */
 export const TOKEN_FILE = path.join(path.resolve(DATA_DIR), "token");
@@ -227,9 +229,27 @@ export function harness({
   };
 }
 
-/** Lets every queued promise and immediate run, so the command reaches its next await. */
-export function settle(): Promise<void> {
-  return new Promise((resolve) => setImmediate(resolve));
+/** Resolves once the command has asked for the client's spawn: the child's listeners are on it from then on. */
+export function untilLaunched(launched: {
+  launches: unknown[];
+}): Promise<void> {
+  return waitUntil(() => launched.launches.length > 0, {
+    timeoutMs: 5_000,
+    intervalMs: 5,
+    describe: () => "The client's spawn"
+  });
+}
+
+/** Resolves once the command has written this many warnings, so the next step runs after the reply that warned. */
+export function untilWarned(
+  warned: { warnings: string[] },
+  count: number
+): Promise<void> {
+  return waitUntil(() => warned.warnings.length >= count, {
+    timeoutMs: 5_000,
+    intervalMs: 5,
+    describe: () => "The warning"
+  });
 }
 
 export function outputJson(lines: string[]): Record<string, unknown> {

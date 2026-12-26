@@ -17,7 +17,8 @@ import {
   refused,
   resolvedRoot,
   sessionsReply,
-  settle,
+  untilLaunched,
+  untilWarned,
   unbound,
   WORKSPACE_ID,
   type Call
@@ -45,9 +46,8 @@ test("a new launch acquires, starts the client, renews with its pid, releases on
     client: fakeClient({ sessions: unbound(), acquire: acquired("new", 1) })
   });
   const run = runOpenCommand(VALUES, h.output, h.deps);
-  await settle();
+  await untilLaunched(h);
   h.child.emitSpawn();
-  await settle();
   h.child.emitExit(3);
 
   assert.equal(await run, 3);
@@ -76,9 +76,8 @@ test("the new launch uses the builder: prompt first, --session-id, cwd, and no i
     client: fakeClient({ sessions: unbound(), acquire: acquired("new", 1) })
   });
   const run = runOpenCommand(VALUES, h.output, h.deps);
-  await settle();
+  await untilLaunched(h);
   h.child.emitSpawn();
-  await settle();
   h.child.emitExit(0);
   await run;
 
@@ -102,9 +101,8 @@ test("the default tool shell leaves CLAUDE_CODE_USE_POWERSHELL_TOOL unset in the
     h.output,
     h.deps
   );
-  await settle();
+  await untilLaunched(h);
   h.child.emitSpawn();
-  await settle();
   h.child.emitExit(0);
   await run;
 
@@ -123,9 +121,8 @@ test("a resume sends the bound generation, starts with --resume, and never sends
     })
   });
   const run = runOpenCommand(VALUES, h.output, h.deps);
-  await settle();
+  await untilLaunched(h);
   h.child.emitSpawn();
-  await settle();
   h.child.emitExit(0);
 
   assert.equal(await run, 0);
@@ -144,7 +141,7 @@ test("a client that cannot start releases the ownership and exits 5 with claude_
     client: fakeClient({ sessions: unbound(), acquire: acquired("new", 1) })
   });
   const run = runOpenCommand(VALUES, h.output, h.deps);
-  await settle();
+  await untilLaunched(h);
   h.child.emitError("ENOENT");
 
   assert.equal(await run, 5);
@@ -162,7 +159,7 @@ test("an EINVAL start failure also reports claude_not_found, while any other cod
     client: fakeClient({ sessions: unbound(), acquire: acquired("new", 1) })
   });
   const first = runOpenCommand(VALUES, einval.output, einval.deps);
-  await settle();
+  await untilLaunched(einval);
   einval.child.emitError("EINVAL");
   await first;
   assert.equal(outputJson(einval.lines).reason, "claude_not_found");
@@ -171,7 +168,7 @@ test("an EINVAL start failure also reports claude_not_found, while any other cod
     client: fakeClient({ sessions: unbound(), acquire: acquired("new", 1) })
   });
   const second = runOpenCommand(VALUES, other.output, other.deps);
-  await settle();
+  await untilLaunched(other);
   other.child.emitError("EACCES");
   await second;
   assert.equal(outputJson(other.lines).reason, "spawn_failed");
@@ -183,16 +180,13 @@ test("the ownership is renewed every 15 seconds with the client's pid, and the t
     client: fakeClient({ sessions: unbound(), acquire: acquired("new", 1) })
   });
   const run = runOpenCommand(VALUES, h.output, h.deps);
-  await settle();
+  await untilLaunched(h);
   h.child.emitSpawn();
-  await settle();
   assert.equal(h.timers.intervals.length, 1);
   assert.equal(h.timers.intervals[0].ms, 15_000);
 
   h.timers.tick();
-  await settle();
   h.timers.tick();
-  await settle();
   const beats = h.client.calls.filter((call) => call.method === "heartbeat");
   assert.equal(beats.length, 3);
   assert.equal(
@@ -214,11 +208,10 @@ test("a heartbeat refused with 409 warns once, keeps the client running, and sto
     })
   });
   const run = runOpenCommand(VALUES, h.output, h.deps);
-  await settle();
+  await untilLaunched(h);
   h.child.emitSpawn();
-  await settle();
+  await untilWarned(h, 1);
   h.timers.tick();
-  await settle();
 
   assert.equal(
     h.client.calls.filter((call) => call.method === "heartbeat").length,
@@ -251,11 +244,10 @@ test("a transport failure on a heartbeat warns once and the client keeps running
   };
   const h = harness({ client: failing as typeof client });
   const run = runOpenCommand(VALUES, h.output, h.deps);
-  await settle();
+  await untilLaunched(h);
   h.child.emitSpawn();
-  await settle();
   h.timers.tick();
-  await settle();
+  await untilWarned(h, 1);
   assert.equal(h.warnings.length, 1);
   h.child.emitExit(0);
   assert.equal(await run, 0);
@@ -266,9 +258,8 @@ test("stop signals are ignored while the client runs, and their listeners are re
     client: fakeClient({ sessions: unbound(), acquire: acquired("new", 1) })
   });
   const run = runOpenCommand(VALUES, h.output, h.deps);
-  await settle();
+  await untilLaunched(h);
   h.child.emitSpawn();
-  await settle();
   assert.deepEqual(h.signals.active(), ["SIGINT", "SIGTERM"]);
   h.child.emitExit(0);
   await run;
@@ -285,9 +276,8 @@ test("the client never inherits MARC_TOKEN from the caller's environment", async
     }
   });
   const run = runOpenCommand(VALUES, h.output, h.deps);
-  await settle();
+  await untilLaunched(h);
   h.child.emitSpawn();
-  await settle();
   h.child.emitExit(0);
   await run;
 
@@ -306,9 +296,8 @@ test("a client that ends without an exit code (signal) returns 0 to the shell", 
     client: fakeClient({ sessions: unbound(), acquire: acquired("new", 1) })
   });
   const run = runOpenCommand(VALUES, h.output, h.deps);
-  await settle();
+  await untilLaunched(h);
   child.emitSpawn();
-  await settle();
   child.emitExit(null);
   assert.equal(await run, 0);
 });

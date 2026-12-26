@@ -48,12 +48,11 @@ function staticImports(file: string): string[] {
 /** Every module reached through static value imports, starting at the entry, direct or transitive. */
 function staticClosure(entry: string): string[] {
   const seen = new Set<string>();
-  let frontier = [path.resolve(ROOT, entry)];
-  while (frontier.length > 0) {
-    frontier.forEach((file) => seen.add(file));
-    frontier = [...new Set(frontier.flatMap(staticImports))].filter(
-      (file) => !seen.has(file)
-    );
+  const queue = [path.resolve(ROOT, entry)];
+  // A for-of over an array keeps visiting the modules that the loop appends, so it walks the whole closure.
+  for (const file of queue) {
+    seen.add(file);
+    queue.push(...staticImports(file).filter((next) => !seen.has(next)));
   }
   return [...seen].map(relative).sort();
 }

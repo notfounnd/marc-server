@@ -12,9 +12,35 @@ import type {
 import { FakeRerankingProvider } from "./memory-test-helpers.js";
 import { summaryProvenanceFixture } from "./memory-provenance-fixtures.js";
 
+/** The section title each record kind carries; the passages are the only ones with a section. */
+const SECTION_TITLE: Record<MemoryRecordKind, string | undefined> = {
+  identity: undefined,
+  summary: undefined,
+  section: undefined,
+  passage: "Result"
+};
+
+/** The content text of a reranking document: the part after its "Content: " label. */
+function contentOf(document: string): string {
+  return document.split("\nContent: ").at(-1) as string;
+}
+
+/** The title line of a reranking document, such as "Title: first title". */
+function titleLineOf(document: string): string {
+  return document.split("\n")[0] as string;
+}
+
 test("semantic ranking reranks passages and consolidates their threads", async () => {
+  const scores: Record<string, number> = {
+    "Primary interface subject": 0.1,
+    "Related component subject": 0.1,
+    "Search calibration": 0.1,
+    "Implemented the interface style": 0.8,
+    "Related component evidence": 0.1,
+    "An example mentioned the interface": 0.9
+  };
   const reranker = new FakeRerankingProvider((_query, documents) =>
-    documents.map(passageScore)
+    documents.map((document) => scores[contentOf(document)] as number)
   );
   const hits = [
     hit("target", "identity", 0.91, "Primary interface subject"),
@@ -44,17 +70,18 @@ test("semantic ranking reranks passages and consolidates their threads", async (
   );
 });
 
-function passageScore(document: string): number {
-  if (document.includes("An example mentioned the interface")) return 0.9;
-  if (document.includes("Implemented the interface style")) return 0.8;
-  return 0.1;
-}
-
 test("semantic ranking sends at most three passages per thread", async () => {
+  const scores: Record<string, number> = {
+    "target identity": 0.2,
+    "first passage": 0.2,
+    "second passage": 0.2,
+    "third passage": 0.8,
+    "fourth passage": 0.2,
+    "other identity": 0.2,
+    "other passage": 0.2
+  };
   const reranker = new FakeRerankingProvider((_query, documents) =>
-    documents.map((document) =>
-      document.includes("third passage") ? 0.8 : 0.2
-    )
+    documents.map((document) => scores[contentOf(document)] as number)
   );
   const hits = [
     hit("target", "identity", 0.95, "target identity"),
@@ -96,12 +123,16 @@ test("semantic eligibility abstains when consolidated evidence is weak", async (
 });
 
 test("semantic eligibility recognizes retriever and reranker agreement", async () => {
+  const scores: Record<string, number> = {
+    "target identity": 0.01,
+    "calibration identity": 0.01,
+    "calibration evidence": 0.22,
+    "distractor a": 0.01,
+    "distractor b": 0.01,
+    "target evidence": 0.18
+  };
   const reranker = new FakeRerankingProvider((_query, documents) =>
-    documents.map((document) => {
-      if (document.includes("calibration evidence")) return 0.22;
-      if (document.includes("target evidence")) return 0.18;
-      return 0.01;
-    })
+    documents.map((document) => scores[contentOf(document)] as number)
   );
   const hits = [
     hit("target", "identity", 0.8, "target identity"),
@@ -125,10 +156,18 @@ test("semantic eligibility recognizes retriever and reranker agreement", async (
 });
 
 test("semantic eligibility does not use ranking margin without model agreement", async () => {
+  const scores: Record<string, number> = {
+    ...Object.fromEntries(
+      Array.from({ length: 15 }, (_unused, index): [string, number] => [
+        `distractor ${index}`,
+        0.01
+      ])
+    ),
+    "incidental identity": 0.01,
+    "incidental evidence": 0.1
+  };
   const reranker = new FakeRerankingProvider((_query, documents) =>
-    documents.map((document) =>
-      document.includes("incidental evidence") ? 0.1 : 0.01
-    )
+    documents.map((document) => scores[contentOf(document)] as number)
   );
   const identities = Array.from({ length: 15 }, (_unused, index) =>
     hit(
@@ -156,12 +195,14 @@ test("semantic eligibility does not use ranking margin without model agreement",
 });
 
 test("only the leading result uses ranking margin as confidence", async () => {
+  const scores: Record<string, number> = {
+    "Title: first title": 0.02,
+    "Title: second title": 0.01,
+    "Title: third title": 0.03,
+    "Title: fourth title": 0.01
+  };
   const reranker = new FakeRerankingProvider((_query, documents) =>
-    documents.map((document) => {
-      if (document.includes("third title")) return 0.03;
-      if (document.includes("first title")) return 0.02;
-      return 0.01;
-    })
+    documents.map((document) => scores[titleLineOf(document)] as number)
   );
   const hits = [
     hit("first", "identity", 0.84, "first identity"),
@@ -217,7 +258,7 @@ function record(
     relativeSummaryPath: `threads/${threadId}/SUMMARY.md`,
     reference: `marc://$${threadId}`,
     kind,
-    sectionTitle: kind === "passage" ? "Result" : undefined,
+    sectionTitle: SECTION_TITLE[kind],
     text,
     embeddingText: text,
     ...summaryProvenanceFixture(threadId, text)

@@ -48,6 +48,14 @@ test("purge preserves the generation published before the operation lock callbac
 
   const originalMkdir = fs.mkdir.bind(fs);
   const originalReadFile = fs.readFile.bind(fs);
+  const onManifestRead = new Map<string, (content: unknown) => void>([
+    [
+      manifestPath,
+      (content) => {
+        events.push(`manifest:${JSON.parse(String(content)).generation}`);
+      }
+    ]
+  ]);
   t.mock.method(
     fs,
     "readFile",
@@ -56,13 +64,28 @@ test("purge preserves the generation published before the operation lock callbac
       options?: Parameters<typeof fs.readFile>[1]
     ) => {
       const content = await originalReadFile(filePath, options);
-      if (typeof filePath !== "string") return content;
-      if (path.resolve(filePath) !== manifestPath) return content;
-      events.push(`manifest:${JSON.parse(String(content)).generation}`);
+      onManifestRead.get(path.resolve(String(filePath)))?.(content);
       return content;
     }
   );
-  let publishedGenerationB = false;
+  // The publish runs once, at the first creation of the operation lock.
+  const beforeLock = new Map<string, () => Promise<void>>([
+    [
+      lockPath,
+      async () => {
+        await writeMemoryManifest(info, manifestB);
+        events.push("published:generation-b");
+      }
+    ]
+  ]);
+  const afterLock = new Map<string, () => void>([
+    [
+      lockPath,
+      () => {
+        events.push("lock:acquired");
+      }
+    ]
+  ]);
   t.mock.method(
     fs,
     "mkdir",
@@ -70,15 +93,12 @@ test("purge preserves the generation published before the operation lock callbac
       directory: Parameters<typeof fs.mkdir>[0],
       options?: Parameters<typeof fs.mkdir>[1]
     ) => {
-      const isOperationLock =
-        typeof directory === "string" && path.resolve(directory) === lockPath;
-      if (isOperationLock && !publishedGenerationB) {
-        await writeMemoryManifest(info, manifestB);
-        events.push("published:generation-b");
-        publishedGenerationB = true;
-      }
+      const key = path.resolve(String(directory));
+      const publish = beforeLock.get(key);
+      beforeLock.delete(key);
+      await publish?.();
       const result = await originalMkdir(directory, options);
-      if (isOperationLock) events.push("lock:acquired");
+      afterLock.get(key)?.();
       return result;
     }
   );
@@ -115,6 +135,14 @@ test("busy purge does not read the manifest or remove unused resources", async (
   await fs.writeFile(unusedModelPath, "unused model");
 
   let manifestReads = 0;
+  const onManifestPathRead = new Map<string, () => void>([
+    [
+      manifestPath,
+      () => {
+        manifestReads += 1;
+      }
+    ]
+  ]);
   const originalReadFile = fs.readFile.bind(fs);
   t.mock.method(
     fs,
@@ -123,12 +151,7 @@ test("busy purge does not read the manifest or remove unused resources", async (
       filePath: Parameters<typeof fs.readFile>[0],
       options?: Parameters<typeof fs.readFile>[1]
     ) => {
-      if (
-        typeof filePath === "string" &&
-        path.resolve(filePath) === manifestPath
-      ) {
-        manifestReads += 1;
-      }
+      onManifestPathRead.get(path.resolve(String(filePath)))?.();
       return originalReadFile(filePath, options);
     }
   );

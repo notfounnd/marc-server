@@ -1,5 +1,6 @@
 import type http from "node:http";
 import { isRecord } from "../core/activation-rules.js";
+import type { WorkspaceInfo } from "../core/types.js";
 import type { ActivationRouteContext } from "./activation-routes.js";
 import { json } from "./http.js";
 
@@ -28,6 +29,19 @@ export function emitChanged(
     ...(threadId ? { threadId } : {}),
     at: new Date().toISOString()
   });
+}
+
+/**
+ * A route that moved what a held or waiting mention is judged on: the UI change, then one supervision pass over its
+ * scope, the thread when the route names one and else every thread of the workspace. Only a successful route calls it.
+ */
+export async function judgmentChanged(
+  context: ActivationRouteContext,
+  workspace: WorkspaceInfo,
+  threadId?: string
+): Promise<void> {
+  emitChanged(context, workspace.id, threadId);
+  await context.onJudgmentChange(workspace, threadId);
 }
 
 /** Non-empty text fields only. Anything else is not a request this route can judge. */

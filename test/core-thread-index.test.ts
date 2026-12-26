@@ -134,10 +134,23 @@ test("handles concurrent thread index rebuilds", async () => {
     "# Executive Summary\n\nClosed: `2026-05-01T13:00:00.000Z`\n"
   );
 
+  // Twelve concurrent reads, declared one by one: six list every thread, six list only the closed ones.
+  const STATUSES = [
+    "all",
+    "closed",
+    "all",
+    "closed",
+    "all",
+    "closed",
+    "all",
+    "closed",
+    "all",
+    "closed",
+    "all",
+    "closed"
+  ] as const;
   const results = await Promise.all(
-    Array.from({ length: 12 }, (_, index) =>
-      listThreads(workspace, { status: index % 2 === 0 ? "all" : "closed" })
-    )
+    STATUSES.map((status) => listThreads(workspace, { status }))
   );
 
   assert.ok(

@@ -17,6 +17,7 @@ import {
   type PresenceClock,
   type Reply
 } from "./daemon-session-http-fixtures.js";
+import { removeWorkspace } from "./daemon-session-http-fixtures.js";
 
 export const CODEX = "codex-software-architect";
 export const POLICY_BODY = {
@@ -70,7 +71,7 @@ export async function started(
   const daemon = await startDaemon(live, table, clock);
   t.after(() => daemon.close());
   const ws = await workspaceWithThread();
-  t.after(() => fs.rm(ws.root, { recursive: true, force: true }));
+  t.after(() => removeWorkspace(ws.root));
   await registered(daemon, ws.info);
   await registerAgent(ws.root, {
     id: CODEX,

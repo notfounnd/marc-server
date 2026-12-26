@@ -14,6 +14,7 @@ type ApiPost = <T>(path: string, body: unknown) => Promise<T>;
 type WorkspaceSettingsView = {
   activation: { cyclesPerStage: number; turnTimeoutMinutes: number };
   listening: { defaultOn: boolean };
+  codex: { copyMode: "no-daemon" | "remote" };
 };
 type Refresh = (options?: {
   force?: boolean;
@@ -54,6 +55,7 @@ export function useWorkspaceMemoryActions({
   const [listeningDefaultOn, setListeningDefaultOn] = useState<
     boolean | undefined
   >();
+  const [codexRemoteOn, setCodexRemoteOn] = useState<boolean | undefined>();
 
   useEffect(() => {
     if (!workspaceId) return;
@@ -66,6 +68,7 @@ export function useWorkspaceMemoryActions({
         setCyclesPerStage(settings.activation.cyclesPerStage);
         setTurnTimeoutMinutes(settings.activation.turnTimeoutMinutes);
         setListeningDefaultOn(settings.listening.defaultOn);
+        setCodexRemoteOn(settings.codex.copyMode === "remote");
       })
       .catch(() => undefined);
     return () => {
@@ -154,6 +157,16 @@ export function useWorkspaceMemoryActions({
             { listening: { defaultOn } }
           );
           if (saved) setListeningDefaultOn(defaultOn);
+        }
+      },
+      codexRemote: {
+        value: codexRemoteOn,
+        save: async (remote: boolean): Promise<void> => {
+          const saved = await postWorkspace<WorkspaceSettingsView>(
+            "/settings",
+            { codex: { copyMode: remote ? "remote" : "no-daemon" } }
+          );
+          if (saved) setCodexRemoteOn(remote);
         }
       }
     }

@@ -11,10 +11,10 @@ import {
 const THREAD = "ativacao-por-mencao-f2-vinculo-presenca-posse-e-menu-134b5983";
 const PROFILE = "claude-dev";
 
-test("the initial prompt names the profile and the thread reference, and keeps the marc open text", () => {
+test("the initial prompt names the profile and the thread, and carries no bootstrap order or mention", () => {
   assert.equal(
     initialPrompt(THREAD, PROFILE),
-    `You are the mARC profile ${PROFILE}. Call workspace_bootstrap, then read the thread marc://$${THREAD} as ${PROFILE} with thread_read, and act under the workspace rules.`
+    `You are the mARC profile ${PROFILE}, working in thread marc://$${THREAD}.`
   );
 });
 

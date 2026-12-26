@@ -94,9 +94,11 @@ test("the manifest refuses a universe that changed after it was drawn", () => {
     cases: CASES
   });
   verifyAuditManifest(manifest, CASES);
-  const changed = CASES.map((item) =>
-    item.caseId === "A1" ? auditCase("A1", ["u1", "u7"], ["e5"]) : item
-  );
+  const changed = [
+    ...CASES.slice(0, 1),
+    auditCase("A1", ["u1", "u7"], ["e5"]),
+    ...CASES.slice(2)
+  ];
   assert.throws(
     () => verifyAuditManifest(manifest, changed),
     /universe of case A1 changed/
@@ -115,9 +117,11 @@ test("a stored manifest is read again, not drawn again, and a changed universe r
   const created = await readOrCreateAuditManifest(input);
   const reused = await readOrCreateAuditManifest(input);
   assert.deepEqual(reused, created);
-  const changed = CASES.map((item) =>
-    item.caseId === "A1" ? auditCase("A1", ["u1", "u7"], ["e5"]) : item
-  );
+  const changed = [
+    ...CASES.slice(0, 1),
+    auditCase("A1", ["u1", "u7"], ["e5"]),
+    ...CASES.slice(2)
+  ];
   await assert.rejects(
     readOrCreateAuditManifest({ ...input, cases: changed }),
     /universe of case A1 changed/

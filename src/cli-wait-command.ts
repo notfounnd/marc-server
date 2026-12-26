@@ -1,7 +1,10 @@
-import { randomUUID } from "node:crypto";
-import { participantsOf } from "./core/activation-policy.js";
+import { createHash, randomUUID } from "node:crypto";
+import { participantsOf, policyOnOf } from "./core/activation-policy.js";
+import { readThreadPolicy } from "./core/activation-policy-store.js";
 import { listAgentProfilesInWorkspace } from "./core/agents.js";
+import { clientOf } from "./core/agent-launch.js";
 import type { WaitAuthor, WaitChain } from "./core/thread-mentions.js";
+import type { AgentProfileSummary, WorkspaceInfo } from "./core/types.js";
 import { resolveThreadId } from "./core/thread-resolution.js";
 import {
   createWaitRuntimeDeps,
@@ -18,17 +21,27 @@ import { tryWithWorkspaceWriteLock } from "./core/write-coordination.js";
 import { resolveWorkspace } from "./core/paths.js";
 import type { GovernedConfig } from "./cli-wait-governed.js";
 import {
+  integerOption,
+  requiredOption,
+  textOption,
+  type WaitValues
+} from "./cli-wait-values.js";
+import {
   EXIT_CODES,
   NEXT_STEP,
   reservationListsOf,
   type WaitStatus
 } from "./cli-wait-status.js";
 
-export type WaitValues = Record<string, string | boolean>;
+export type { WaitValues } from "./cli-wait-values.js";
 
 export type WaitCommandOptions = {
   sessionDefault: string | undefined;
   print: (line: string) => void;
+  /** The environment of the command. A turn the daemon runs once carries its run id here. */
+  env: NodeJS.ProcessEnv;
+  /** Test seam: the continuous outage that ends a governed wait. Defaults to the daemon window. */
+  daemonWindowMs?: number;
 };
 
 type WaitInput = {
@@ -39,6 +52,8 @@ type WaitInput = {
   maxChain: number;
   timeoutMinutes: number;
   sessionId: string | undefined;
+  /** The wait id of a delegated wait, which names no session. */
+  waitId: string | undefined;
   dataDir: string | undefined;
   daemonUrl: string | undefined;
 };
@@ -86,6 +101,7 @@ export function parseWaitInput(
   values: WaitValues,
   sessionDefault: string | undefined
 ): WaitInput {
+  const waitId = textOption(values, "wait-id") || undefined;
   return {
     workspaceRoot: resolveWorkspace(textOption(values, "workspace")),
     threadId: requiredOption(values, "thread"),
@@ -105,10 +121,43 @@ export function parseWaitInput(
       1,
       1440
     ),
-    sessionId: (textOption(values, "session") ?? sessionDefault) || undefined,
+    sessionId: sessionIdOf(values, sessionDefault, waitId),
+    waitId,
     dataDir: textOption(values, "data-dir"),
     daemonUrl: textOption(values, "daemon-url")
   };
+}
+
+/**
+ * A delegated wait names no session: the daemon takes the holder from the delegation. Naming both is an
+ * error, and the session default of the environment never applies to a delegated wait.
+ */
+function sessionIdOf(
+  values: WaitValues,
+  sessionDefault: string | undefined,
+  waitId: string | undefined
+): string | undefined {
+  if (waitId === undefined) {
+    return (textOption(values, "session") ?? sessionDefault) || undefined;
+  }
+  if (textOption(values, "session") !== undefined) {
+    throw new Error("--wait-id cannot be combined with --session.");
+  }
+  return undefined;
+}
+
+/**
+ * The write lock of one waiter. A delegated wait locks by a hash of its id, so the id never reaches the
+ * lock file name. A wait with neither a session nor a wait id takes no lock.
+ */
+function lockKeyOf(input: WaitInput, threadId: string): string | undefined {
+  if (input.waitId !== undefined) {
+    const digest = createHash("sha256").update(input.waitId).digest("hex");
+    return `wait:${threadId}:delegated:${digest.slice(0, 16)}`;
+  }
+  if (input.sessionId !== undefined)
+    return `wait:${threadId}:${input.sessionId}`;
+  return undefined;
 }
 
 async function executeWait(
@@ -116,6 +165,9 @@ async function executeWait(
   options: WaitCommandOptions,
   signal: AbortSignal
 ): Promise<WaitResult> {
+  // A turn the daemon runs once would hold its process until the deadline kills it, and its slot would wait for a
+  // mention no one reads. It is refused before any parse, lock, reservation or daemon contact.
+  if (options.env.MARC_SUPERVISOR_RUN_ID) return { status: "supervised_turn" };
   const input = parseWaitInput(values, options.sessionDefault);
   const base = { mention: input.mention, afterMessageId: input.afterMessageId };
   const resolution = await resolveThreadId(input.workspaceRoot, input.threadId);
@@ -125,7 +177,8 @@ async function executeWait(
 
   const info = workspaceInfoFor(input.workspaceRoot);
   const profiles = await listAgentProfilesInWorkspace(info);
-  if (!profiles.some((profile) => profile.id === input.mention)) {
+  const profile = profiles.find((candidate) => candidate.id === input.mention);
+  if (profile === undefined) {
     return {
       status: "error",
       ...base,
@@ -134,6 +187,9 @@ async function executeWait(
   }
 
   const threadId = resolution.threadId;
+  if (await codexListeningOffFor(info, threadId, profile)) {
+    return { status: "codex_listening_policy_off", ...base, threadId };
+  }
   const governed = governedConfigOf(input, info, threadId);
   const run = await runWait(
     input,
@@ -141,9 +197,24 @@ async function executeWait(
     threadId,
     governed,
     signal,
-    participantsOf(profiles)
+    participantsOf(profiles),
+    options.daemonWindowMs
   );
   return { ...base, threadId, ...run.outcome, sessionLock: run.sessionLock };
+}
+
+/**
+ * A Codex profile listens for mentions only while the thread's activation policy is on. The profile named by
+ * --mention is the listener, and its declared Client line decides its client. A profile without that line keeps
+ * the manual flow: the client is never guessed from the model.
+ */
+async function codexListeningOffFor(
+  info: WorkspaceInfo,
+  threadId: string,
+  profile: AgentProfileSummary
+): Promise<boolean> {
+  if (clientOf(profile) !== "codex") return false;
+  return !policyOnOf(await readThreadPolicy(info, threadId));
 }
 
 /** The governed port's configuration. One run id per execution: a re-arm is a new delivery. */
@@ -158,6 +229,7 @@ function governedConfigOf(
     threadId,
     mention: input.mention,
     holder: input.sessionId,
+    waitId: input.waitId,
     runId: randomUUID(),
     dataDir: input.dataDir,
     daemonUrl: input.daemonUrl,
@@ -171,7 +243,8 @@ async function runWait(
   threadId: string,
   governed: GovernedConfig,
   signal: AbortSignal,
-  architects: readonly string[]
+  architects: readonly string[],
+  daemonWindowMs?: number
 ): Promise<{
   outcome: WaitOutcome | { status: "already_waiting" };
   sessionLock: SessionLock;
@@ -183,7 +256,9 @@ async function runWait(
     maxChain: input.maxChain,
     timeoutMs: input.timeoutMinutes * 60_000,
     pollMs: POLL_MS,
-    signal
+    signal,
+    delegated: input.waitId !== undefined,
+    daemonWindowMs
   };
   const port = lazyGovernedPort(governed);
   const loop = async (): Promise<WaitOutcome> =>
@@ -192,14 +267,17 @@ async function runWait(
       reservations: port
     });
 
-  if (input.sessionId === undefined) {
+  const lockKey = lockKeyOf(input, threadId);
+  if (lockKey === undefined) {
     return { outcome: await loop(), sessionLock: "unavailable" };
   }
   const attempt = await tryWithWorkspaceWriteLock(
     info.marcPath,
-    `wait:${threadId}:${input.sessionId}`,
+    lockKey,
     loop,
-    { staleAfterMs: LOCK_STALE_MS }
+    {
+      staleAfterMs: LOCK_STALE_MS
+    }
   );
   if (!attempt.acquired) {
     return { outcome: { status: "already_waiting" }, sessionLock: "busy" };
@@ -252,34 +330,6 @@ function toOutputLine(result: WaitResult, at: Date): string {
 function errorResult(error: unknown): WaitResult {
   const message = error instanceof Error ? error.message : String(error);
   return { status: "error", error: message };
-}
-
-function textOption(values: WaitValues, key: string): string | undefined {
-  const value = values[key];
-  if (value === true) throw new Error(`--${key} needs a value.`);
-  return typeof value === "string" ? value : undefined;
-}
-
-function requiredOption(values: WaitValues, key: string): string {
-  const value = textOption(values, key);
-  if (!value) throw new Error(`--${key} is required.`);
-  return value;
-}
-
-function integerOption(
-  values: WaitValues,
-  key: string,
-  fallback: number,
-  min: number,
-  max: number
-): number {
-  const raw = textOption(values, key);
-  if (raw === undefined) return fallback;
-  const value = Number(raw);
-  if (!Number.isInteger(value) || value < min || value > max) {
-    throw new Error(`--${key} must be an integer from ${min} to ${max}.`);
-  }
-  return value;
 }
 
 function listenForStopSignals(controller: AbortController): () => void {

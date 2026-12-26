@@ -10,6 +10,8 @@ import {
 } from "../src/core/threads.js";
 import type { WorkspaceInfo } from "../src/core/types.js";
 import { initWorkspace } from "../src/core/workspace.js";
+import { workspaceWriteLockPath } from "../src/core/write-coordination.js";
+import { waitUntil } from "./wait-until.js";
 
 export const PROFILE = "claude-dev";
 export const SESSION = "session-under-test";
@@ -37,8 +39,25 @@ export type Scenario = {
 
 export const nothing = async (): Promise<void> => undefined;
 
-export const sleep = (ms: number): Promise<void> =>
-  new Promise((resolve) => setTimeout(resolve, ms));
+/** Resolves once a wait under SESSION holds its write lock: its loop is running and polling for mentions. */
+export async function untilWaitHeld(
+  marcPath: string,
+  threadId: string
+): Promise<void> {
+  const lock = workspaceWriteLockPath(marcPath, `wait:${threadId}:${SESSION}`);
+  await waitUntil(
+    () =>
+      fs.access(lock).then(
+        () => true,
+        () => false
+      ),
+    {
+      timeoutMs: 20_000,
+      intervalMs: 25,
+      describe: () => "The wait's write lock"
+    }
+  );
+}
 
 export async function fixture(): Promise<Fixture> {
   const root = await fs.mkdtemp(path.join(os.tmpdir(), "marc-wait-cli-"));

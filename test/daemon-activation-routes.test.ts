@@ -11,6 +11,7 @@ import {
   workspaceWithThread,
   type Reply
 } from "./daemon-session-http-fixtures.js";
+import { removeWorkspace } from "./daemon-session-http-fixtures.js";
 
 const POLICY_BODY = { enabled: true, attemptCap: 2, pendingTtlMinutes: 1440 };
 
@@ -22,7 +23,7 @@ async function started(t: { after(fn: () => unknown): void }) {
   const daemon = await startDaemon();
   t.after(() => daemon.close());
   const ws = await workspaceWithThread();
-  t.after(() => fs.rm(ws.root, { recursive: true, force: true }));
+  t.after(() => removeWorkspace(ws.root));
   await registered(daemon, ws.info);
   const base = `/api/workspaces/${ws.info.id}/threads/${ws.threadId}/activation`;
   return { daemon, ws, base };

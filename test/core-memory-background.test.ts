@@ -15,8 +15,7 @@ import {
 import {
   Deferred,
   GatedStore,
-  PreparedProvider,
-  waitFor
+  PreparedProvider
 } from "./background-memory-test-helpers.js";
 
 class GatedLanceDbStore extends LanceDbMemoryVectorStore {
@@ -50,7 +49,7 @@ test("background memory prepare deduplicates concurrent requests", async () => {
 
   assert.equal(preparing.status, "preparing");
   assert.equal(preparing.preparing, true);
-  await waitFor(() => provider.prepareCalls === 1);
+  await provider.entered.promise;
   assert.equal(provider.prepareCalls, 1);
 
   gate.resolve();
@@ -93,7 +92,7 @@ test("background memory rebuild deduplicates concurrent requests", async () => {
 
   assert.equal(rebuilding.status, "rebuilding");
   assert.equal(rebuilding.rebuilding, true);
-  await waitFor(() => store.rebuildCalls === 1);
+  await store.rebuildEntered.promise;
   assert.equal(store.rebuildCalls, 1);
 
   gate.resolve();
@@ -216,14 +215,13 @@ test("background memory does not rebuild again while another reconciler holds th
   store.setGate(gate);
 
   const firstRebuild = first.rebuild();
-  await waitFor(() => store.rebuildCalls === 1);
+  await store.rebuildEntered.promise;
 
   const secondRebuild = second.rebuild();
 
   try {
-    await new Promise((resolve) => setTimeout(resolve, 25));
-    assert.equal(store.rebuildCalls, 1);
     const health = await second.health({ memory: { autoRebuild: true } });
+    assert.equal(store.rebuildCalls, 1);
     assert.equal(health.status, "rebuilding");
   } finally {
     gate.resolve();
@@ -272,7 +270,7 @@ test("background memory does not start rebuild while model prepare is running", 
   const health = await memory.health({ memory: { autoRebuild: true } });
 
   assert.equal(health.status, "preparing");
-  await waitFor(() => provider.prepareCalls === 1);
+  await provider.entered.promise;
   assert.equal(provider.prepareCalls, 1);
   assert.equal(provider.documentCalls, 0);
   assert.equal(store.rebuildCalls, 0);

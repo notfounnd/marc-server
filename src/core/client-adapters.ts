@@ -11,10 +11,15 @@ import {
   commandFor,
   SESSION_FLAGS,
   type AgentLaunch,
-  type AgentLaunchInput,
   type LaunchMode,
+  type ProfileClient,
   type ToolShell
 } from "./agent-launch.js";
+import {
+  codexAppServerAdapter,
+  type AppServerAdapter
+} from "./codex-adapter.js";
+import { CONTINUE_PROMPT, supervisedTurnPrompt } from "./turn-prompt.js";
 
 export type HeadlessLaunchInput = {
   mode: LaunchMode;
@@ -30,15 +35,18 @@ export type HeadlessLaunchInput = {
   extraArgs?: readonly string[];
 };
 
+/**
+ * "new" when the turn creates the native session, which then carries the full prompt once. "existing" when the turn
+ * enters a session that already exists, so its prompt is only the new mention.
+ */
+export type PromptSession = "new" | "existing";
+
 export type HeadlessPromptInput = {
-  threadId: string;
   profile: string;
+  threadId: string;
   messageId: string;
   author: string;
-  /** The ISO instant at which the turn must stop. */
-  deadline: string;
-  /** The last message the profile consumed, or undefined when the profile has no cursor yet. */
-  cursor: string | undefined;
+  session: PromptSession;
 };
 
 export type HeadlessResult = {
@@ -75,10 +83,20 @@ export type FailureReason =
   | "timeout"
   | "crashed"
   | "invalid_output"
-  | "error";
+  | "error"
+  | "active_writer"
+  | "daemon_restarted"
+  | "codex_cli_missing"
+  | "codex_probe_failed"
+  | "codex_capability_missing"
+  | "codex_workspace_untrusted"
+  | "codex_workspace_not_approved"
+  | "codex_required_mcp_failed";
 
+/** A headless adapter: the launch is a process that prints its result once it ends. */
 export interface ClientAdapter {
-  readonly client: AgentLaunchInput["client"];
+  readonly kind: "headless";
+  readonly client: ProfileClient;
   headlessLaunch(input: HeadlessLaunchInput): AgentLaunch;
   headlessPrompt(input: HeadlessPromptInput): string;
   continuePrompt(): string;
@@ -86,9 +104,11 @@ export interface ClientAdapter {
   failureReason(outcome: RunOutcome): FailureReason | undefined;
 }
 
-/** The prompt of a turn that resumes after the time limit. It is sent as written. */
-const CONTINUE_PROMPT =
-  "you were stopped by the time limit; check what was left half done and continue";
+/**
+ * Every adapter the supervisor can run. The kind names the executor: a headless process for the Claude
+ * adapter, and an App Server thread over stdio for Codex. The two never share a parser or a launch.
+ */
+export type SupervisionAdapter = ClientAdapter | AppServerAdapter;
 
 const SESSION_NOT_FOUND = /no conversation found/i;
 const AUTH_HINT =
@@ -137,20 +157,7 @@ function claudeHeadlessLaunch(input: HeadlessLaunchInput): AgentLaunch {
 }
 
 function claudeHeadlessPrompt(input: HeadlessPromptInput): string {
-  return [
-    `You are the mARC profile ${input.profile}, woken by a mention from ${input.author} in message ${input.messageId} of thread marc://$${input.threadId}.`,
-    "Call workspace_bootstrap first, then act under the workspace rules.",
-    cursorSentence(input.cursor),
-    `Your time limit ends at ${input.deadline}. Post your progress with message_post before any long piece of work, and stop when the limit is near.`,
-    "This is a one-shot turn. Do not arm marc wait: the turn ends when you stop, and a waiter would keep it open."
-  ].join(" ");
-}
-
-function cursorSentence(cursor: string | undefined): string {
-  if (cursor === undefined) {
-    return "You have no stored cursor, so read the whole thread with thread_read.";
-  }
-  return `Read the thread after message ${cursor} with thread_read_since.`;
+  return supervisedTurnPrompt(input);
 }
 
 /**
@@ -257,6 +264,7 @@ function resultTextOf(outcome: RunOutcome): string {
 }
 
 export const claudeCodeAdapter: ClientAdapter = {
+  kind: "headless",
   client: "claude-code",
   headlessLaunch: claudeHeadlessLaunch,
   headlessPrompt: claudeHeadlessPrompt,
@@ -265,14 +273,15 @@ export const claudeCodeAdapter: ClientAdapter = {
   failureReason: claudeFailureReason
 };
 
-/** The adapter table. A client without an adapter, such as codex until F5, yields undefined. */
-const ADAPTERS = new Map<string, ClientAdapter>([
-  [claudeCodeAdapter.client, claudeCodeAdapter]
+/** The adapter table. A client without an adapter yields undefined, so its profiles are not supervised. */
+const ADAPTERS = new Map<string, SupervisionAdapter>([
+  [claudeCodeAdapter.client, claudeCodeAdapter],
+  [codexAppServerAdapter.client, codexAppServerAdapter]
 ]);
 
 export function adapterFor(
   client: string | undefined
-): ClientAdapter | undefined {
+): SupervisionAdapter | undefined {
   if (client === undefined) return undefined;
   return ADAPTERS.get(client);
 }

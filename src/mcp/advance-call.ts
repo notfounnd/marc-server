@@ -7,11 +7,17 @@ import {
   postActivation,
   type ActivationReply
 } from "./activation-client.js";
-import type { IdentityFields } from "./session-identity.js";
+import type { IdentityFields } from "./call-identity.js";
 import type { McpOptions } from "./types.js";
 
-/** The advance the agent asked for: the destination, and the identity of its session. */
-export type AdvanceRequest = { to: string; identity: IdentityFields };
+/**
+ * The advance the agent asked for: the destination, and the identity of the call that asked. Without an
+ * identity the daemon cannot verify the advance, and it refuses it as unverified.
+ */
+export type AdvanceRequest = {
+  to: string;
+  identity: IdentityFields | undefined;
+};
 
 /**
  * What the daemon answered for one advance. An answer that never came (no answer, a timeout, a

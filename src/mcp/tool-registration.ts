@@ -7,7 +7,11 @@ import {
   withDeadline,
   type DeadlineSource
 } from "./deadline-notice.js";
+import type { CallIdentity } from "./call-identity.js";
 import { text, toolError } from "./responses.js";
+
+/** Reads the identity of one call from its request `_meta`. */
+export type CallResolver = (meta: unknown) => CallIdentity | undefined;
 
 const WINDOW_MS = 1_000;
 const MAX_CALLS_PER_WINDOW = 60;
@@ -41,10 +45,14 @@ export class McpToolCoordinator {
   private accepting = true;
   private readonly active = new Set<Promise<unknown>>();
 
-  /** The deadline source answers the notice of this server's turn; a server with no turn uses none. */
+  /**
+   * The deadline source answers the notice of this server's turn; a server with no turn uses none. The
+   * call resolver reads the identity of one call from its `_meta`; without one, no call is identified.
+   */
   constructor(
     readonly limiter = new ToolCallLimiter(),
-    readonly deadline: DeadlineSource = NO_DEADLINE
+    readonly deadline: DeadlineSource = NO_DEADLINE,
+    readonly callOf: CallResolver = () => undefined
   ) {}
 
   execute(handler: () => Promise<unknown>): Promise<ReturnType<typeof text>> {
@@ -96,7 +104,7 @@ export function registerMcpTool<Input, Output>(
   name: string,
   description: string,
   inputSchema: StandardSchemaWithJSON<Input, Output>,
-  handler: (input: Output) => Promise<unknown>
+  handler: (input: Output, call: CallIdentity | undefined) => Promise<unknown>
 ): void {
   server.registerTool<
     StandardSchemaWithJSON,
@@ -106,7 +114,11 @@ export function registerMcpTool<Input, Output>(
       if (context.mcpReq.signal.aborted) {
         return toolError("request_cancelled", "The request was cancelled.");
       }
-      return withDeadline(await handler(input), await coordinator.deadline());
+      const call = coordinator.callOf(context.mcpReq._meta);
+      return withDeadline(
+        await handler(input, call),
+        await coordinator.deadline()
+      );
     })
   );
 }

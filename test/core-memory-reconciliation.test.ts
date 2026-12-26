@@ -26,15 +26,10 @@ class RecordingEmbeddingProvider extends FakeEmbeddingProvider {
   }
 }
 
+/** Every batch fails before it is recorded, so the first batch is the one that fails. */
 class FailingEmbeddingProvider extends RecordingEmbeddingProvider {
-  constructor(private readonly failingBatch: number) {
-    super();
-  }
-
-  async embedDocuments(texts: string[]): Promise<number[][]> {
-    if (this.batches.length + 1 === this.failingBatch)
-      throw new Error("Embedding batch failed.");
-    return super.embedDocuments(texts);
+  async embedDocuments(): Promise<number[][]> {
+    throw new Error("Embedding batch failed.");
   }
 }
 
@@ -97,7 +92,7 @@ test("incremental reconciliation removes records for deleted summaries", async (
 
 test("failed full rebuild leaves the index missing", async () => {
   const info = await tempWorkspace();
-  const provider = new FailingEmbeddingProvider(1);
+  const provider = new FailingEmbeddingProvider();
   const reranker = new FakeRerankingProvider();
   const store = new InMemoryMemoryVectorStore();
   await writeSummaries(info, 1);
@@ -128,7 +123,7 @@ test("failed full rebuild preserves the active generation", async () => {
 
   await assert.rejects(
     rebuildMemoryInWorkspace(info, {
-      provider: new FailingEmbeddingProvider(1),
+      provider: new FailingEmbeddingProvider(),
       reranker,
       store
     }),

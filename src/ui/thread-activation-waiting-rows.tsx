@@ -4,21 +4,33 @@ import { GoToButton } from "./go-to-button.js";
 import { STAGE_NAME_KEYS } from "./thread-activation-draft.js";
 import { HoldRow } from "./thread-activation-holds.js";
 import { holdOriginOf } from "./thread-activation-people.js";
+import { hostPermissionRow } from "./thread-activation-host-rows.js";
+import { PermissionBlock } from "./thread-activation-permission-block.js";
 import {
-  durationOf,
   failureTitleKeyOf,
+  timeText,
   waitTextOf,
   type CardAction,
   type PermissionDecision,
   type WaitingItem,
   type WaitingKind
 } from "./thread-activation-waiting-model.js";
+import type { ActivationTokenCount } from "./activation-supervision-view.js";
+import type { ActivationHostTarget } from "./activation-supervision-view.js";
 import type { ActivationSupervisionCard, Message, Translate } from "./types.js";
 
-/** What a row asks the panel to do: a card action, or the decision on one open request. */
+/**
+ * What a row asks the panel to do: a card action, or the decision on one open request. A host request
+ * also names its host target, which the daemon answers with the decision.
+ */
 export type WaitingAct =
   | { kind: "card"; action: CardAction; card: ActivationSupervisionCard }
-  | { kind: "permission"; requestId: string; decision: PermissionDecision };
+  | {
+      kind: "permission";
+      requestId: string;
+      decision: PermissionDecision;
+      host?: ActivationHostTarget;
+    };
 
 /** What every row reads: the messages, the busy state, the go-to, the act, the clock and the policy cap. */
 export type RowContext = {
@@ -36,6 +48,7 @@ type RowRenderer = (item: WaitingItem, context: RowContext) => React.ReactNode;
 /** Dispatch table: the row each kind shows. Each row checks its own shape first. */
 export const RENDERERS: Record<WaitingKind, RowRenderer> = {
   permission: permissionRow,
+  host_permission: hostPermissionRow,
   start: startRow,
   continue: failureRow,
   retry: failureRow,
@@ -55,49 +68,16 @@ function permissionRow(item: WaitingItem, context: RowContext) {
         {t("{{agent}} is running", { agent: card.recipient })}
         {timeLeftText(t, card.deadlineAt, now)}
       </span>
-      <div className="activation-perm">
-        <strong>{t("Allow {{tool}}?", { tool: request.toolName })}</strong>
-        <code>{request.summary}</code>
-        <span className="activation-detail">
-          {t("Asked {{time}} ago", {
-            time: timeText(t, now - Date.parse(request.createdAt))
-          })}
-          {" · "}
-          {t("denied in {{time}} without an answer", {
-            time: timeText(t, Date.parse(request.expiresAt) - now)
-          })}
-        </span>
-        <div className="activation-actions">
-          <Button
-            variant="primary"
-            disabled={busy}
-            onClick={() =>
-              onAct({
-                kind: "permission",
-                requestId: request.requestId,
-                decision: "allow"
-              })
-            }
-          >
-            {t("Allow")}
-          </Button>
-          <Button
-            variant="secondary"
-            className="activation-danger"
-            disabled={busy}
-            onClick={() =>
-              onAct({
-                kind: "permission",
-                requestId: request.requestId,
-                decision: "deny"
-              })
-            }
-          >
-            {t("Deny")}
-          </Button>
-          <GoTo card={card} goTo={goTo} t={t} />
-        </div>
-      </div>
+      <PermissionBlock
+        request={request}
+        busy={busy}
+        now={now}
+        t={t}
+        onDecide={(decision) =>
+          onAct({ kind: "permission", requestId: request.requestId, decision })
+        }
+        extra={<GoTo card={card} goTo={goTo} t={t} />}
+      />
     </>
   );
 }
@@ -150,7 +130,12 @@ const FAILURE_ACTION: Partial<Record<WaitingKind, "continue" | "retry">> = {
 
 /** The failed turn: its title by reason, its facts, and the one action the start rule accepts. */
 function failureRow(item: WaitingItem, context: RowContext) {
-  if (item.kind === "permission" || item.kind === "hold") return null;
+  if (
+    item.kind === "permission" ||
+    item.kind === "host_permission" ||
+    item.kind === "hold"
+  )
+    return null;
   if (item.kind === "start" || item.kind === "running") return null;
   if (item.kind === "waiting") return null;
   const { t, busy, onAct, goTo, attemptCap } = context;
@@ -174,7 +159,8 @@ function failureRow(item: WaitingItem, context: RowContext) {
               }),
           card.costUsd === undefined
             ? null
-            : t("{{cost}} estimated", { cost: `$${card.costUsd.toFixed(3)}` })
+            : t("{{cost}} estimated", { cost: `$${card.costUsd.toFixed(3)}` }),
+          tokensText(t, card.tokens)
         ])}
       </span>
       <div className="activation-actions">
@@ -269,12 +255,6 @@ function GoTo({
   );
 }
 
-/** A span of time as its text: "23 h" or "42 min", translated through its key. */
-function timeText(t: Translate, ms: number): string {
-  const duration = durationOf(ms);
-  return t(duration.key, { count: duration.count });
-}
-
 /** " · 42 min left" when the turn has a deadline, nothing otherwise. */
 function timeLeftText(
   t: Translate,
@@ -288,4 +268,29 @@ function timeLeftText(
 /** The non-empty parts of a line, joined with the middle dot the panel uses everywhere. */
 function joinParts(parts: Array<string | null>): string {
   return parts.filter((part): part is string => part !== null).join(" · ");
+}
+
+/** A token count as the panel writes it: the whole number below a thousand, then thousands with one decimal. */
+export function tokenCountText(count: number): string {
+  if (count < 1000) return String(count);
+  return `${(count / 1000).toFixed(1)}k`;
+}
+
+/** The no-break space, so a token phrase never splits between its number and its unit. */
+const NON_BREAKING_SPACE = String.fromCharCode(160);
+
+/**
+ * The turn's tokens, its total and the cached part of its input. Nothing when the count was not read. The
+ * spaces of the phrase are non-breaking, so "(17.5k cached)" stays on one line in the detail.
+ */
+function tokensText(
+  t: Translate,
+  tokens: ActivationTokenCount | undefined
+): string | null {
+  if (tokens === undefined) return null;
+  const text = t("{{total}} tokens ({{cached}} cached)", {
+    total: tokenCountText(tokens.total),
+    cached: tokenCountText(tokens.cached)
+  });
+  return text.replaceAll(" ", NON_BREAKING_SPACE);
 }

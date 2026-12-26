@@ -37,9 +37,11 @@ const nodeThreadResolutionFileSystem: ThreadResolutionFileSystem = {
 
 export async function resolveThreadId(
   workspaceRoot: string,
-  requestedId: string,
+  reference: string,
   fileSystem: ThreadResolutionFileSystem = nodeThreadResolutionFileSystem
 ): Promise<ThreadResolution> {
+  const requestedId = threadIdOf(reference);
+  if (requestedId === undefined) return invalidReference();
   if (hasPathTraversal(requestedId)) {
     return {
       ok: false,
@@ -87,6 +89,39 @@ export async function resolveThreadId(
   }
 
   return threadNotFound();
+}
+
+const MARC_REFERENCE_PREFIX = "marc://";
+
+/**
+ * The one normalization of a thread reference, before any control on the id it names. Four forms are thread references:
+ * `marc://$<id>` (the form a turn prompt gives), `$<id>`, the full id and the hexadecimal suffix. Any other `marc://`
+ * reference names another kind of object, so it is refused, and so is an empty id. Separators and traversal are checked
+ * on the id this returns, so a reference cannot smuggle them past the id controls.
+ */
+function threadIdOf(reference: string): string | undefined {
+  if (!reference.startsWith(MARC_REFERENCE_PREFIX))
+    return stripDollar(reference);
+  const target = reference.slice(MARC_REFERENCE_PREFIX.length);
+  if (!target.startsWith("$")) return undefined;
+  return stripDollar(target);
+}
+
+function stripDollar(text: string): string | undefined {
+  const id = text.startsWith("$") ? text.slice(1) : text;
+  if (id.length === 0) return undefined;
+  return id;
+}
+
+function invalidReference(): ThreadResolution {
+  return {
+    ok: false,
+    error: {
+      code: "invalid_thread_id",
+      message:
+        "Thread reference must be a thread ID, a suffix, or marc://$<id> for a thread."
+    }
+  };
 }
 
 function hasPathTraversal(threadId: string): boolean {

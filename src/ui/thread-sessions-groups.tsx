@@ -24,12 +24,14 @@ export function SlotGroups({
   slots,
   t,
   onCopy,
+  onCopyRemote,
   otherOpen,
   onToggleOther
 }: {
   slots: ThreadSessionSlot[];
   t: Translate;
   onCopy: (text: string) => void;
+  onCopyRemote?: (slot: ThreadSessionSlot) => void;
   otherOpen: boolean;
   onToggleOther: () => void;
 }) {
@@ -43,17 +45,20 @@ export function SlotGroups({
         slots={inGroup(slots, "active")}
         t={t}
         onCopy={onCopy}
+        onCopyRemote={onCopyRemote}
       />
       <SlotGroup
         title="Ended"
         slots={inGroup(slots, "ended")}
         t={t}
         onCopy={onCopy}
+        onCopyRemote={onCopyRemote}
       />
       <OtherGroup
         slots={inGroup(slots, "other")}
         t={t}
         onCopy={onCopy}
+        onCopyRemote={onCopyRemote}
         open={otherOpen}
         onToggle={onToggleOther}
       />
@@ -73,12 +78,14 @@ function SlotGroup({
   title,
   slots,
   t,
-  onCopy
+  onCopy,
+  onCopyRemote
 }: {
   title: string;
   slots: ThreadSessionSlot[];
   t: Translate;
   onCopy: (text: string) => void;
+  onCopyRemote?: (slot: ThreadSessionSlot) => void;
 }) {
   if (slots.length === 0) return null;
   return (
@@ -91,6 +98,7 @@ function SlotGroup({
             slot={slot}
             t={t}
             onCopy={onCopy}
+            onCopyRemote={onCopyRemote}
           />
         ))}
       </ul>
@@ -102,12 +110,14 @@ function OtherGroup({
   slots,
   t,
   onCopy,
+  onCopyRemote,
   open,
   onToggle
 }: {
   slots: ThreadSessionSlot[];
   t: Translate;
   onCopy: (text: string) => void;
+  onCopyRemote?: (slot: ThreadSessionSlot) => void;
   open: boolean;
   onToggle: () => void;
 }) {
@@ -123,7 +133,13 @@ function OtherGroup({
         <span>{t("Other profiles · {{count}}", { count: slots.length })}</span>
         <span aria-hidden="true">{open ? "▾" : "▸"}</span>
       </button>
-      <OtherRows slots={slots} t={t} onCopy={onCopy} open={open} />
+      <OtherRows
+        slots={slots}
+        t={t}
+        onCopy={onCopy}
+        onCopyRemote={onCopyRemote}
+        open={open}
+      />
     </section>
   );
 }
@@ -132,11 +148,13 @@ function OtherRows({
   slots,
   t,
   onCopy,
+  onCopyRemote,
   open
 }: {
   slots: ThreadSessionSlot[];
   t: Translate;
   onCopy: (text: string) => void;
+  onCopyRemote?: (slot: ThreadSessionSlot) => void;
   open: boolean;
 }) {
   if (!open) return null;
@@ -148,6 +166,7 @@ function OtherRows({
           slot={slot}
           t={t}
           onCopy={onCopy}
+          onCopyRemote={onCopyRemote}
         />
       ))}
     </ul>

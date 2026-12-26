@@ -9,10 +9,23 @@ import { probeFor, type SessionServices } from "./session-views.js";
 import type { ThreadFile } from "./thread-store.js";
 
 /**
+ * A delegated verdict: the check, and the principal the delegation names. Without a delegation the holder
+ * is absent, and the reservation then writes nothing.
+ */
+export type DelegatedVerdict = {
+  check: IdentityCheck;
+  holder: string | undefined;
+  delegated: true;
+};
+
+/**
  * The waiter's identity as one step of the thread's queue: it receives the file the step writes, so the
  * binding it reads is the binding of that same snapshot. It answers the check that failed, or `verified`.
+ * A delegated waiter also answers the holder its delegation names.
  */
-export type WaiterIdentity = (file: ThreadFile) => Promise<IdentityCheck>;
+export type WaiterIdentity = (
+  file: ThreadFile
+) => Promise<IdentityCheck | DelegatedVerdict>;
 
 export type WaiterCall = {
   workspace: WorkspaceInfo;

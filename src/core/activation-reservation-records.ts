@@ -2,7 +2,9 @@ import type { FixedStage } from "./activation-stages.js";
 import type {
   CycleState,
   CycleUpdate,
-  ReservationRecord
+  ReservationDecision,
+  ReservationRecord,
+  ReservationRequest
 } from "./activation-reservation-types.js";
 
 /** Bounds of the lists kept in the thread's state file. Pruning moves a floor, never forgets a grant silently. */
@@ -116,10 +118,50 @@ function isEndableHold(record: ReservationRecord): boolean {
   return record.status === "held" && !record.granted;
 }
 
+/** The decision with the record of this message and recipient marked as a delegated grant. */
+export function markDelegated(
+  decision: ReservationDecision,
+  request: ReservationRequest
+): ReservationDecision {
+  const key = reservationKey({
+    messageId: request.messageId,
+    recipient: request.recipient
+  });
+  const records = decision.records.map((record) =>
+    reservationKey(record) === key
+      ? { ...record, via: "delegation" as const }
+      : record
+  );
+  return { ...decision, records };
+}
+
 export function reservationKey(
   record: Pick<ReservationRecord, "messageId" | "recipient">
 ): string {
   return `${record.messageId}:${record.recipient}`;
+}
+
+/**
+ * The grant an author's post is stamped with: the last one granted to this agent, not refused, and not yet answered.
+ * With a time, only the grants whose mention came before it count. The record keeps no write time, so the mention's
+ * timestamp is the closest field: a grant is written after its mention is posted.
+ */
+export function openGrantOf(
+  records: readonly ReservationRecord[],
+  agentId: string,
+  before?: string
+): ReservationRecord | undefined {
+  return records
+    .filter(
+      (record) =>
+        record.recipient === agentId &&
+        record.granted &&
+        record.status !== "refused" &&
+        record.answeredBy === undefined &&
+        (before === undefined ||
+          Date.parse(record.messageAt) < Date.parse(before))
+    )
+    .at(-1);
 }
 
 /** The author's open grant: granted to this agent, not refused, and not yet answered by a post. */
@@ -128,15 +170,7 @@ export function prepareStamp(
   currentStage: FixedStage,
   agentId: string
 ): PreparedStamp {
-  const open = records
-    .filter(
-      (record) =>
-        record.recipient === agentId &&
-        record.granted &&
-        record.status !== "refused" &&
-        record.answeredBy === undefined
-    )
-    .at(-1);
+  const open = openGrantOf(records, agentId);
   if (open === undefined) return { stage: currentStage };
   return {
     stage: open.stage,

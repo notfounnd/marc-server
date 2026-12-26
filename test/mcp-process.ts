@@ -1,5 +1,6 @@
+import assert from "node:assert/strict";
 import { spawn, type ChildProcessWithoutNullStreams } from "node:child_process";
-import { once } from "node:events";
+import { EventEmitter, on, once } from "node:events";
 import fs from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
@@ -12,17 +13,35 @@ import {
 
 type ExitResult = { code: number | null; signal: NodeJS.Signals | null };
 
+const COMMAND_ARGS: Record<"source" | "dist", string[]> = {
+  source: ["--import", "tsx", "src/cli.ts", "mcp"],
+  dist: ["dist/cli.js", "mcp"]
+};
+
+/**
+ * Stdio transport for a real mARC MCP child. Messages nobody handles yet wait in
+ * an event iterator; a read resolves with the next message or fails when the
+ * child's stdout closes. The test never sets a deadline: the child's own exit
+ * event ends the wait.
+ */
 export class McpTestProcess implements Transport {
   onclose?: () => void;
   onerror?: (error: Error) => void;
-  onmessage?: (message: JSONRPCMessage) => void;
   readonly child: ChildProcessWithoutNullStreams;
   private readonly lines: readline.Interface;
   private readonly exit: Promise<ExitResult>;
-  private readonly queued: JSONRPCMessage[] = [];
-  private readonly readers: Array<(message: JSONRPCMessage) => void> = [];
-  private closePromise?: Promise<ExitResult>;
+  private readonly inbox = new EventEmitter();
+  private readonly inboxIterator: AsyncIterator<unknown[]>;
+  private sink: (message: JSONRPCMessage) => void;
   private errorText = "";
+
+  get onmessage(): ((message: JSONRPCMessage) => void) | undefined {
+    return this.sink;
+  }
+
+  set onmessage(handler: (message: JSONRPCMessage) => void) {
+    this.sink = handler;
+  }
 
   constructor(
     entry: "source" | "dist",
@@ -33,19 +52,19 @@ export class McpTestProcess implements Transport {
     delete env.MARC_DAEMON_URL;
     delete env.MARC_TOKEN;
     Object.assign(env, environment);
-    const commandArgs =
-      entry === "source"
-        ? ["--import", "tsx", "src/cli.ts", "mcp"]
-        : ["dist/cli.js", "mcp"];
     this.child = spawn(
       process.execPath,
-      [...commandArgs, "--workspace", workspace],
+      [...COMMAND_ARGS[entry], "--workspace", workspace],
       {
         cwd: process.cwd(),
         env,
         stdio: ["pipe", "pipe", "pipe"]
       }
     );
+    this.inboxIterator = on(this.inbox, "message");
+    this.sink = (message) => {
+      this.inbox.emit("message", message);
+    };
     this.exit = once(this.child, "exit").then(([code, signal]) => {
       this.onclose?.();
       return {
@@ -55,6 +74,12 @@ export class McpTestProcess implements Transport {
     });
     this.lines = readline.createInterface({ input: this.child.stdout });
     this.lines.on("line", (line) => this.receiveLine(line));
+    void once(this.child.stdout, "close").then(() => {
+      this.inbox.emit(
+        "error",
+        new Error(`MCP child closed its stdout. stderr: ${this.errorText}`)
+      );
+    });
     this.child.stderr.setEncoding("utf8");
     this.child.stderr.on("data", (chunk: string) => {
       this.errorText = (this.errorText + chunk).slice(-4_000);
@@ -65,106 +90,45 @@ export class McpTestProcess implements Transport {
   async start(): Promise<void> {}
 
   async send(message: JSONRPCMessage): Promise<void> {
-    if (this.child.stdin.destroyed || this.child.stdin.writableEnded) {
-      throw new Error("MCP test process stdin is closed.");
-    }
-    await new Promise<void>((resolve, reject) => {
-      this.child.stdin.write(`${JSON.stringify(message)}\n`, (error) => {
-        if (error) {
-          reject(error);
-          return;
-        }
-        resolve();
-      });
-    });
+    assert.ok(!this.child.stdin.destroyed, "MCP test process stdin is closed.");
+    assert.ok(
+      !this.child.stdin.writableEnded,
+      "MCP test process stdin is closed."
+    );
+    assert.ifError(
+      await new Promise<Error | null | undefined>((resolve) => {
+        this.child.stdin.write(`${JSON.stringify(message)}\n`, resolve);
+      })
+    );
   }
 
-  async readMessage(timeoutMs = 5_000): Promise<JSONRPCMessage> {
-    const queued = this.queued.shift();
-    if (queued) return queued;
-    let timer: NodeJS.Timeout | undefined;
-    const response = new Promise<JSONRPCMessage>((resolve) => {
-      this.readers.push(resolve);
-    });
-    const timeout = new Promise<never>((_resolve, reject) => {
-      timer = setTimeout(
-        () => reject(new Error(`No MCP response. stderr: ${this.errorText}`)),
-        timeoutMs
-      );
-    });
-    return Promise.race([response, timeout]).finally(() => clearTimeout(timer));
+  async readMessage(): Promise<JSONRPCMessage> {
+    const [message] = (await this.inboxIterator.next()).value as [
+      JSONRPCMessage
+    ];
+    return message;
   }
 
   async close(): Promise<void> {
     await this.closeProcess();
   }
 
-  async closeProcess(timeoutMs = 5_000): Promise<ExitResult> {
-    if (this.closePromise) return this.closePromise;
-    this.closePromise = this.gracefulCloseAfterEof(timeoutMs);
-    return this.closePromise;
+  closeProcess(): Promise<ExitResult> {
+    this.child.stdin.end();
+    return this.exit;
   }
 
-  async waitForExit(timeoutMs = 5_000): Promise<ExitResult> {
-    let timer: NodeJS.Timeout | undefined;
-    const timeout = new Promise<never>((_resolve, reject) => {
-      timer = setTimeout(
-        () =>
-          reject(new Error(`MCP child did not exit within ${timeoutMs} ms.`)),
-        timeoutMs
-      );
-    });
-    try {
-      return await Promise.race([this.exit, timeout]);
-    } finally {
-      clearTimeout(timer);
-    }
+  waitForExit(): Promise<ExitResult> {
+    return this.exit;
   }
 
   get stderr(): string {
     return this.errorText;
   }
 
-  private async gracefulCloseAfterEof(timeoutMs: number): Promise<ExitResult> {
-    if (this.child.exitCode === null && this.child.signalCode === null) {
-      this.child.stdin.end();
-    }
-    let result: ExitResult;
-    try {
-      result = await this.waitForExit(timeoutMs);
-    } catch (error) {
-      this.child.kill();
-      result = await this.exit;
-      this.lines.close();
-      throw new Error(`${String(error)} Child exited after forced cleanup.`, {
-        cause: error
-      });
-    }
-    this.lines.close();
-    return result;
-  }
-
   private receiveLine(line: string): void {
-    if (!line.trim()) return;
-    let message: JSONRPCMessage;
-    try {
-      message = JSON.parse(line) as JSONRPCMessage;
-    } catch (error) {
-      this.onerror?.(
-        new Error("MCP child wrote invalid JSON to stdout.", { cause: error })
-      );
-      return;
-    }
-    if (this.onmessage) {
-      this.onmessage(message);
-      return;
-    }
-    const resolve = this.readers.shift();
-    if (!resolve) {
-      this.queued.push(message);
-      return;
-    }
-    resolve(message);
+    assert.notEqual(line.trim(), "", "MCP child wrote a blank stdout line.");
+    this.sink(JSON.parse(line) as JSONRPCMessage);
   }
 }
 
@@ -180,28 +144,17 @@ export async function startMcpTestClient(entry: "source" | "dist" = "source") {
   try {
     await client.connect(server);
   } catch (error) {
-    let cleanupError: unknown;
-    try {
-      await server.closeProcess();
-    } catch (closeError) {
-      cleanupError = closeError;
-    } finally {
-      await server.waitForExit();
-      await fs.rm(workspace, { recursive: true, force: true });
-    }
-    throw new Error("Could not connect MCP test client.", {
-      cause: cleanupError ?? error
-    });
+    // Cleanup of a failed connect must not hide the connect error itself.
+    await Promise.allSettled([server.closeProcess()]);
+    await fs.rm(workspace, { recursive: true, force: true });
+    throw new Error("Could not connect MCP test client.", { cause: error });
   }
-  let closePromise: Promise<void> | undefined;
   return {
     client,
     server,
     workspace,
     close(): Promise<void> {
-      if (closePromise) return closePromise;
-      closePromise = closeMcpTestClient(client, server, workspace);
-      return closePromise;
+      return closeMcpTestClient(client, server, workspace);
     }
   };
 }
@@ -215,20 +168,19 @@ export function toolJson<T>(result: {
 export function toolText(result: {
   content: Array<{ type: string; text?: string }>;
 }): string {
-  const block = result.content.find((item) => item.type === "text");
-  if (!block || typeof block.text !== "string") {
-    throw new Error("MCP tool result did not contain text content.");
-  }
-  return block.text;
+  const text = result.content.find((item) => item.type === "text")?.text;
+  assert.equal(
+    typeof text,
+    "string",
+    "MCP tool result did not contain text content."
+  );
+  return text as string;
 }
 
 export async function repositoryFileExists(filePath: string): Promise<boolean> {
-  try {
-    await fs.access(path.join(process.cwd(), filePath));
-    return true;
-  } catch {
-    return false;
-  }
+  const full = path.join(process.cwd(), filePath);
+  const names = await fs.readdir(path.dirname(full));
+  return names.includes(path.basename(full));
 }
 
 async function closeMcpTestClient(
@@ -236,24 +188,14 @@ async function closeMcpTestClient(
   server: McpTestProcess,
   workspace: string
 ): Promise<void> {
-  let cleanupError: unknown;
-  try {
-    await client.close();
-  } catch (error) {
-    cleanupError = error;
-  }
-  try {
-    const result = await server.closeProcess();
-    if (result.code !== 0) {
-      cleanupError ??= new Error(
-        `MCP child exited with code ${String(result.code)}: ${server.stderr}`
-      );
-    }
-  } catch (error) {
-    cleanupError ??= error;
-  } finally {
-    await server.waitForExit();
-    await fs.rm(workspace, { recursive: true, force: true });
-  }
-  if (cleanupError) throw cleanupError;
+  const [clientClosed] = await Promise.allSettled([client.close()]);
+  const [serverClosed] = await Promise.allSettled([server.closeProcess()]);
+  await fs.rm(workspace, { recursive: true, force: true });
+  assert.ifError((clientClosed as Partial<PromiseRejectedResult>).reason);
+  assert.ifError((serverClosed as Partial<PromiseRejectedResult>).reason);
+  assert.equal(
+    (serverClosed as PromiseFulfilledResult<ExitResult>).value.code,
+    0,
+    `MCP child exited with a non-zero code: ${server.stderr}`
+  );
 }

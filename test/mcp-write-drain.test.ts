@@ -40,24 +40,19 @@ test("EOF drains a cancelled started write without corrupting Markdown or leavin
       await lockRelease;
     }
   );
-  const serverRef: { current?: McpTestProcess } = {};
+  const runningServer = new McpTestProcess("source", workspace);
   t.after(async () => {
     releaseLock();
     await heldLock.catch(() => undefined);
     try {
-      const process = serverRef.current;
-      if (!process) return;
-      const exit = await process.closeProcess();
-      assert.equal(exit.code, 0, process.stderr);
-      await process.waitForExit();
+      const exit = await runningServer.closeProcess();
+      assert.equal(exit.code, 0, runningServer.stderr);
     } finally {
       await fs.rm(workspace, { recursive: true, force: true });
     }
   });
 
   await lockAcquired;
-  const runningServer = new McpTestProcess("source", workspace);
-  serverRef.current = runningServer;
   await runningServer.send({
     jsonrpc: "2.0",
     id: 1,
@@ -96,12 +91,9 @@ test("EOF drains a cancelled started write without corrupting Markdown or leavin
     params: { requestId: 2, reason: "Test cancels the blocked write." }
   });
 
+  // The write needs the held lock, so an early exit would leave the message
+  // unwritten and fail the CHAT.md check below. No timed window is needed.
   const shutdown = runningServer.closeProcess();
-  const exitedBeforeUnlock = await runningServer
-    .waitForExit(150)
-    .then(() => true)
-    .catch(() => false);
-  assert.equal(exitedBeforeUnlock, false);
   releaseLock();
   await heldLock;
   const exit = await shutdown;

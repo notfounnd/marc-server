@@ -2,7 +2,6 @@ import assert from "node:assert/strict";
 import path from "node:path";
 import test from "node:test";
 import type { McpServer } from "@modelcontextprotocol/server";
-import type { SessionIdentity } from "../src/mcp/session-identity.js";
 import { McpToolCoordinator } from "../src/mcp/tool-registration.js";
 import { registerWorkspaceTools } from "../src/mcp/workspace-tools.js";
 import { toolJson } from "./mcp-process.js";
@@ -23,12 +22,9 @@ test("marc_helper listening names the workspace as an absolute path, even withou
       handlers.set(name, callback as ToolHandler);
     }
   } as unknown as McpServer;
-  registerWorkspaceTools(
-    server,
-    new McpToolCoordinator(),
-    { workspace: DRIVELESS_WORKSPACE },
-    {} as unknown as SessionIdentity
-  );
+  registerWorkspaceTools(server, new McpToolCoordinator(), {
+    workspace: DRIVELESS_WORKSPACE
+  });
   const result = await handlerOf(handlers, "marc_helper")(
     { topic: "listening" },
     { mcpReq: { signal: new AbortController().signal } }

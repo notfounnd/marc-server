@@ -231,7 +231,8 @@ function settingsFor(
       documentSources
     },
     activation: { cyclesPerStage: 5 },
-    listening: { defaultOn: false }
+    listening: { defaultOn: false },
+    codex: { copyMode: "no-daemon" }
   };
 }
 

@@ -11,16 +11,18 @@ import {
   type WaitOptions,
   type WaitOutcome
 } from "../src/core/thread-wait.js";
+import { drivenBy, ManualTimers } from "./manual-scheduler.js";
+import { waitUntil } from "./wait-until.js";
 
 const OK: PortCheck = { ok: true };
 const POLLS = Array.from({ length: 1000 }, () => OK);
 
-const timers = {
-  setTimer(callback: () => void, delayMs: number) {
-    const handle = setTimeout(callback, delayMs);
-    return { cancel: () => clearTimeout(handle) };
-  }
-};
+let timers = new ManualTimers();
+
+/** The wait with its poll under the test's control: each poll it arms is fired by the driver, not by time. */
+function waitDriven(options: WaitOptions, deps: WaitDeps) {
+  return drivenBy(waitForMention(options, deps), timers, options.pollMs);
+}
 
 function message(
   id: string,
@@ -94,6 +96,8 @@ function depsOf(
   policyActive: boolean,
   port?: ReservationPort
 ): WaitDeps {
+  // Each wait gets its own timers, so a test never fires the timers another test armed.
+  timers = new ManualTimers();
   return {
     readSnapshot: async () => ({ messages, closed: false, policyActive }),
     watch: () => ({ close() {} }),
@@ -126,7 +130,7 @@ function reservationsOf(outcome: WaitOutcome): ReservationReply[] | undefined {
 
 test("a granted reservation releases the mention with its stage, cycle and reservation key", async () => {
   const { port, asked } = portWith(POLLS, [ok([reply(MENTION.id, "granted")])]);
-  const outcome = await waitForMention(
+  const outcome = await waitDriven(
     optionsOf(3000),
     depsOf([CURSOR, MENTION], true, port)
   );
@@ -141,7 +145,7 @@ test("a held reservation keeps the wait running and asks again on the next poll"
     ok([reply(MENTION.id, "held", "budget_exhausted")]),
     ok([reply(MENTION.id, "granted")])
   ]);
-  const outcome = await waitForMention(
+  const outcome = await waitDriven(
     optionsOf(3000),
     depsOf([CURSOR, MENTION], true, port)
   );
@@ -155,10 +159,21 @@ test("a wait that only sees held reservations times out with the held list and k
     ok([reply(MENTION.id, "held", "budget_exhausted")])
   );
   const { port } = portWith(POLLS, held);
-  const outcome = await waitForMention(
+  const run = waitForMention(
     optionsOf(80),
     depsOf([CURSOR, MENTION], true, port)
   );
+  // The test fires the timeout itself, after five polls of this wait have run and kept the reservation held.
+  const armedBefore = timers.timers.length;
+  await waitUntil(
+    () => {
+      timers.fire(2);
+      return timers.timers.length - armedBefore >= 5;
+    },
+    { timeoutMs: 10_000, intervalMs: 1 }
+  );
+  timers.fire(80);
+  const outcome = await run;
 
   assert.equal(outcome.status, "timeout");
   assert.deepEqual(reservationsOf(outcome), [
@@ -170,7 +185,7 @@ test("refused reservations end the wait as activation_refused with a reason per 
   const { port } = portWith(POLLS, [
     ok([reply(MENTION.id, "refused", "already_reserved")])
   ]);
-  const outcome: WaitOutcome = await waitForMention(
+  const outcome: WaitOutcome = await waitDriven(
     optionsOf(3000),
     depsOf([CURSOR, MENTION], true, port)
   );
@@ -188,7 +203,7 @@ test("a human-origin mention granted next to a held one still releases the wait"
       reply(MENTION_TWO.id, "granted")
     ])
   ]);
-  const outcome = await waitForMention(
+  const outcome = await waitDriven(
     optionsOf(3000),
     depsOf([CURSOR, MENTION, MENTION_TWO], true, port)
   );
@@ -209,7 +224,7 @@ test("the chain brake does not apply in a governed thread: three architect messa
   ];
   const messages = [CURSOR, ...chain];
   const governed = portWith(POLLS, [ok([reply(MENTION.id, "granted")])]);
-  const outcome = await waitForMention(
+  const outcome = await waitDriven(
     optionsOf(3000),
     depsOf(messages, true, governed.port)
   );
@@ -252,7 +267,7 @@ test("three architect cycles in a manual thread still end with chain_limit", asy
     ),
     message("msg-a6", "codex-software-architect", "architect", MENTION.body)
   ];
-  const outcome = await waitForMention(
+  const outcome = await waitDriven(
     optionsOf(3000),
     depsOf([CURSOR, ...chain], false)
   );
@@ -265,7 +280,7 @@ test("a daemon that fails the check at a governed tick ends the wait as daemon_u
     [{ ok: false, status: "daemon_unavailable", reason: "daemon_unreachable" }],
     []
   );
-  const outcome = await waitForMention(
+  const outcome = await waitDriven(
     optionsOf(3000),
     depsOf([CURSOR], true, port)
   );
@@ -280,7 +295,7 @@ test("a failed reservation request ends the wait as daemon_unavailable", async (
   const { port } = portWith(POLLS, [
     { ok: false, status: "daemon_unavailable", reason: "reservation_http_500" }
   ]);
-  const outcome = await waitForMention(
+  const outcome = await waitDriven(
     optionsOf(3000),
     depsOf([CURSOR, MENTION], true, port)
   );
@@ -292,7 +307,7 @@ test("a failed reservation request ends the wait as daemon_unavailable", async (
 });
 
 test("a governed thread without a port cannot be served: daemon_unavailable, never a release", async () => {
-  const outcome = await waitForMention(
+  const outcome = await waitDriven(
     optionsOf(3000),
     depsOf([CURSOR, MENTION], true)
   );
@@ -308,7 +323,7 @@ test("a missing session fails the check as error, not as a daemon outage", async
     [{ ok: false, status: "error", reason: "session_required" }],
     []
   );
-  const outcome = await waitForMention(
+  const outcome = await waitDriven(
     optionsOf(3000),
     depsOf([CURSOR], true, port)
   );

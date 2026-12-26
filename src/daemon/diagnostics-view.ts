@@ -174,7 +174,7 @@ async function slotsOf(
   file: ThreadFile,
   agents: AgentsSource
 ): Promise<SlotDiagnostic[]> {
-  const probe = probeFor(input.sessions, input.workspace);
+  const probe = probeFor(input.sessions, input.workspace, file);
   const slots = await Promise.all(
     Object.values(file.slots).map(async (binding) => ({
       profile: binding.profile,

@@ -14,7 +14,10 @@ import type {
 import { processesOf } from "./process-table-os.js";
 import { json, readBody } from "./http.js";
 import { threadFor } from "./route-targets.js";
-import type { DecideOutcome } from "./supervision-permission-store.js";
+import type {
+  DecideOutcome,
+  HostTarget
+} from "./supervision-permission-store.js";
 import {
   DEFAULT_SUPERVISION_OPTIONS,
   type PermissionTarget,
@@ -221,15 +224,41 @@ async function decidePermission(
 ): Promise<void> {
   const target = await threadFor(context, match[1], match[2]);
   if (!target) return;
-  const decision = panelDecisionOf(await bodyOf(context));
+  const body = await bodyOf(context);
+  const decision = panelDecisionOf(body);
   if (decision === undefined) return invalidBody(context.response);
   const outcome = optionsOf(context).permissions.decide({
     workspaceId: target.workspace.id,
     threadId: target.threadId,
     requestId: decodeURIComponent(match[3]),
-    decision
+    decision,
+    host: hostTargetOf(body)
   });
   return answerDecision(context, target.workspace.id, target.threadId, outcome);
+}
+
+function recordOf(value: unknown): Record<string, unknown> | undefined {
+  if (typeof value !== "object" || value === null) return undefined;
+  return value as Record<string, unknown>;
+}
+
+/**
+ * The host request a decision names, read from the body's `host` field. A body without a valid one decides a run's
+ * request, and a host request is never decided that way.
+ */
+function hostTargetOf(body: unknown): HostTarget | undefined {
+  const host = recordOf(recordOf(body)?.host);
+  if (host === undefined) return undefined;
+  if (typeof host.workspaceKey !== "string") return undefined;
+  if (typeof host.generation !== "number") return undefined;
+  if (typeof host.nativeSessionId !== "string") return undefined;
+  if (typeof host.nativeRequestKey !== "string") return undefined;
+  return {
+    workspaceKey: host.workspaceKey,
+    generation: host.generation,
+    nativeSessionId: host.nativeSessionId,
+    nativeRequestKey: host.nativeRequestKey
+  };
 }
 
 /** A decision on a request already decided, or of a run that ended, is 409 and changes nothing. */

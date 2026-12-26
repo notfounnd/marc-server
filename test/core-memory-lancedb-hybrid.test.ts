@@ -23,9 +23,11 @@ test("LanceDB lexical indexes keep title, summary, and prefix evidence distinct"
   const info = await tempWorkspace();
   const store = new LanceDbMemoryVectorStore();
   const records = lexicalRecords();
-  const vectors = records.map((record) =>
-    record.threadId === "ui" ? [1, 0, 0] : [0, 1, 0]
-  );
+  const VECTOR_BY_THREAD: Record<string, number[]> = {
+    ui: [1, 0, 0],
+    calibration: [0, 1, 0]
+  };
+  const vectors = records.map((r) => VECTOR_BY_THREAD[r.threadId] as number[]);
 
   await store.rebuild(info, records, vectors, "hybrid-test");
   await store.validateGeneration(info, "hybrid-test");
@@ -115,7 +117,9 @@ test("incremental LanceDB rebuild accepts null optional fields after a round tri
   await writeSummary(
     info,
     "thread-b",
-    summary("thread-b", "Changed", "after", "2026-10-10T12:00:00.000Z")
+    summary("thread-b", "Changed", "after", [
+      "Closed: `2026-10-10T12:00:00.000Z`"
+    ])
   );
   await writeSummary(info, "thread-c", summary("thread-c", "Added", "new"));
   const incremental = await reconcileMemoryInWorkspace(info, {
@@ -255,16 +259,17 @@ test("LanceDB distinguishes null optional fields from empty strings", async () =
   assert.equal(vectorField.type.valueField.type.toString(), "Float32");
 });
 
+/** A summary; `closed` holds the "Closed" line when the thread is closed, and nothing otherwise. */
 function summary(
   threadId: string,
   title: string,
   content: string,
-  closedAt?: string
+  closed: string[] = []
 ): string {
   return [
     `# Summary - ${title}`,
     `Thread: \`${threadId}\``,
-    ...(closedAt ? [`Closed: \`${closedAt}\``] : []),
+    ...closed,
     "",
     "## Outcome",
     "",
@@ -305,7 +310,7 @@ function record(
     relativeSummaryPath: `threads/${threadId}/SUMMARY.md`,
     reference: `marc://$${threadId}`,
     kind,
-    sectionTitle: kind === "passage" ? "Result" : undefined,
+    sectionTitle: { identity: undefined, passage: "Result" }[kind],
     text,
     embeddingText: text,
     ...summaryProvenanceFixture(threadId, text)

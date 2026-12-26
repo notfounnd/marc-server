@@ -3,6 +3,7 @@ import test from "node:test";
 import {
   CODEX,
   cursorOf,
+  diagnosisOf,
   exhaustBudget,
   finished,
   governedThread,
@@ -25,7 +26,7 @@ test("a governed wait against the real daemon exits 0 with its granted reservati
   const run = await finished(startWait(t, g, since));
   const line = lineOf(run);
 
-  assert.equal(run.code, 0);
+  assert.equal(run.code, 0, diagnosisOf(run));
   assert.equal(line.status, "mention");
   assert.deepEqual(line.granted, [
     {
@@ -45,8 +46,16 @@ test("a re-armed wait with a new run id is granted again, and the state counts o
   const first = await finished(startWait(t, g, since));
   const second = await finished(startWait(t, g, since));
 
-  assert.deepEqual([first.code, lineOf(first).status], [0, "mention"]);
-  assert.deepEqual([second.code, lineOf(second).status], [0, "mention"]);
+  assert.deepEqual(
+    [first.code, lineOf(first).status],
+    [0, "mention"],
+    diagnosisOf(first)
+  );
+  assert.deepEqual(
+    [second.code, lineOf(second).status],
+    [0, "mention"],
+    diagnosisOf(second)
+  );
   assert.equal(recordOf(await stateOf(g), mention)?.attempts, 1);
 });
 
@@ -70,7 +79,7 @@ test("a wait held by an exhausted budget exits 0 by itself once the human extend
   assert.equal(extended.status, 200);
 
   const run = await finished(wait);
-  assert.equal(run.code, 0);
+  assert.equal(run.code, 0, diagnosisOf(run));
   assert.deepEqual(lineOf(run).granted, [
     {
       messageId: mention,

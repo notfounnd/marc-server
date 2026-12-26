@@ -13,10 +13,18 @@ import {
 } from "../src/core/workspace.js";
 import type { WorkspaceInfo } from "../src/core/types.js";
 import {
-  sampleFor,
+  readUntil,
   startSessionClient,
   type SessionClient
 } from "./mcp-session-fixtures.js";
+
+type StatusView = {
+  modules: {
+    daemon: {
+      leases: Array<{ nativeSessionId?: string; identifiedAt?: string }>;
+    };
+  };
+};
 
 const TOKEN = "mcp-session-secret";
 const ARCHITECT = "claude-software-architect";
@@ -110,23 +118,23 @@ test("a real MCP session is adopted on message_post and a second session records
   });
   clients.push(first);
   await first.call("workspace_bootstrap", {});
-  const leases = await sampleFor(20, 50, async () => {
-    const status = await fetch(`${baseUrl}/api/status`, {
-      headers: { authorization: `Bearer ${TOKEN}` }
-    });
-    return (await status.json()) as {
-      modules: {
-        daemon: {
-          leases: Array<{ nativeSessionId?: string; identifiedAt?: string }>;
-        };
-      };
-    };
-  });
-  const identified = leases
-    .at(-1)
-    ?.modules.daemon.leases.find(
-      (lease) => lease.nativeSessionId === SESSION_A
-    );
+  const status = await readUntil(
+    async () => {
+      const response = await fetch(`${baseUrl}/api/status`, {
+        headers: { authorization: `Bearer ${TOKEN}` }
+      });
+      return (await response.json()) as StatusView;
+    },
+    (view) =>
+      view.modules.daemon.leases.some(
+        (lease) =>
+          lease.nativeSessionId === SESSION_A &&
+          lease.identifiedAt !== undefined
+      )
+  );
+  const identified = status.modules.daemon.leases.find(
+    (lease) => lease.nativeSessionId === SESSION_A
+  );
   assert.ok(
     identified?.identifiedAt,
     "bootstrap should mark the lease identified"
@@ -139,8 +147,11 @@ test("a real MCP session is adopted on message_post and a second session records
     body: "Primeira sessão",
     bootstrapConfirmed: true
   });
-  const adopted = await sampleFor(40, 50, architectSlot);
-  const adoptedBinding = adopted.at(-1)?.binding;
+  const adopted = await readUntil(
+    architectSlot,
+    (slot) => slot?.binding?.origin === "adopted"
+  );
+  const adoptedBinding = adopted?.binding;
   assert.equal(adoptedBinding?.origin, "adopted");
   assert.equal(adoptedBinding?.generation, 1);
   assert.equal(adoptedBinding?.conflicts.length, 0);
@@ -167,10 +178,13 @@ test("a real MCP session is adopted on message_post and a second session records
     })
   });
   assert.equal(observed.status, 200);
-  const conflicted = await sampleFor(40, 50, architectSlot);
-  assert.equal(conflicted.at(-1)?.binding?.conflicts.length, 1);
-  assert.equal(conflicted.at(-1)?.binding?.generation, 1);
-  assert.equal(conflicted.at(-1)?.binding?.origin, "adopted");
+  const conflicted = await readUntil(
+    architectSlot,
+    (slot) => slot?.binding?.conflicts.length === 1
+  );
+  assert.equal(conflicted?.binding?.conflicts.length, 1);
+  assert.equal(conflicted?.binding?.generation, 1);
+  assert.equal(conflicted?.binding?.origin, "adopted");
 
   const body = JSON.stringify(await slotView());
   assert.ok(

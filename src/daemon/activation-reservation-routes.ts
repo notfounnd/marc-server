@@ -7,7 +7,12 @@ import { reserveIn } from "./activation-reservation-store.js";
 import { confirmIn, prepareStampIn } from "./activation-stamp-store.js";
 import { scopeOf } from "./activation-views.js";
 import { json, readBody } from "./http.js";
-import { threadFor } from "./route-targets.js";
+import {
+  delegatedListeningFor,
+  delegatedWaiterIdentityOf,
+  grantCheckOf
+} from "./listener-verify.js";
+import { threadFor, type ThreadTarget } from "./route-targets.js";
 import { waiterIdentityOf } from "./waiter-identity.js";
 
 type RouteMatch = RegExpExecArray;
@@ -45,6 +50,8 @@ async function postReservation(
   const target = await threadFor(context, match[1], match[2]);
   if (!target) return;
   const raw = await readBody(context.request);
+  if (isDelegatedBody(raw))
+    return postDelegatedReservation(context, target, raw);
   const body = textFieldsOf(raw, ["messageId", "recipient", "holder", "runId"]);
   if (body === undefined) return invalidBody(context.response);
   const identity = waiterIdentityOf(context.sessions, {
@@ -62,6 +69,53 @@ async function postReservation(
     identity
   );
   json(context.response, 200, response);
+}
+
+/**
+ * A delegated waiter's reservation. Its wait id finds the delegation inside the queue step, which names the
+ * holder, so the body carries no holder. The wait id is never echoed in the reply.
+ */
+async function postDelegatedReservation(
+  context: ActivationRouteContext,
+  target: ThreadTarget,
+  raw: unknown
+): Promise<void> {
+  const body = textFieldsOf(raw, ["messageId", "recipient", "runId", "waitId"]);
+  if (body === undefined) return invalidBody(context.response);
+  const identity = delegatedWaiterIdentityOf(context.sessions, {
+    workspace: target.workspace,
+    threadId: target.threadId,
+    recipient: body.recipient,
+    waitId: body.waitId,
+    pid: pidOf(raw)
+  });
+  const response = await reserveIn(
+    context.activation,
+    target.workspace,
+    target.threadId,
+    {
+      messageId: body.messageId,
+      recipient: body.recipient,
+      runId: body.runId,
+      holder: ""
+    },
+    identity,
+    (file) =>
+      delegatedListeningFor(
+        context.sessions,
+        target.workspace,
+        target.threadId,
+        file,
+        body.recipient
+      )
+  );
+  json(context.response, 200, response);
+}
+
+/** The body of a delegated waiter carries a wait id. Its shape is checked by the field parser. */
+function isDelegatedBody(raw: unknown): boolean {
+  if (typeof raw !== "object" || raw === null) return false;
+  return "waitId" in raw;
 }
 
 /** The waiter's pid, when the body carries a positive integer. Anything else leaves the identity unverified. */
@@ -86,7 +140,8 @@ async function postStamp(
   const response = await prepareStampIn(
     context.activation.threads,
     scopeOf(target.workspace, target.threadId),
-    body.agentId
+    body.agentId,
+    grantCheckOf(context.sessions, target.workspace, target.threadId)
   );
   json(
     context.response,
@@ -112,7 +167,8 @@ async function postStampConfirm(
     context.activation.threads,
     target.workspace,
     target.threadId,
-    body
+    body,
+    grantCheckOf(context.sessions, target.workspace, target.threadId)
   );
   json(context.response, response.decision === "refused" ? 409 : 200, response);
 }

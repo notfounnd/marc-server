@@ -182,17 +182,18 @@ test("ADAPTIVE needs the band cuts; with cuts that every top result reaches it s
 });
 
 test("a group of degree three only in layer 2 does not grade an ADAPTIVE run that stopped at layer 0", async (t) => {
+  const JUDGED: Record<string, Partial<EvalDataset["cases"][number]>> = {
+    A2: {
+      judgments: { [THREAD_SETTINGS]: 0 },
+      layerJudgments: { 2: { [THREAD_SETTINGS]: 3 } }
+    }
+  };
   const judged: EvalDataset = {
     ...dataset,
-    cases: dataset.cases.map((evalCase) =>
-      evalCase.id === "A2"
-        ? {
-            ...evalCase,
-            judgments: { [THREAD_SETTINGS]: 0 },
-            layerJudgments: { 2: { [THREAD_SETTINGS]: 3 } }
-          }
-        : evalCase
-    )
+    cases: dataset.cases.map((evalCase) => ({
+      ...evalCase,
+      ...JUDGED[evalCase.id]
+    }))
   };
   const { capture, vectors } = await e3Capture(t, judged);
   const replay = await replayCapture({
@@ -209,11 +210,16 @@ test("a group of degree three only in layer 2 does not grade an ADAPTIVE run tha
 
 test("a case without the score of a pair the funnel needs is incomplete with missing-score, never zero", async (t) => {
   const { capture, vectors } = await e3Capture(t);
+  const WITHOUT_SCORES: Record<
+    number,
+    Partial<CaptureFile["cases"][number]>
+  > = { 0: { recordScores: {} } };
   const withoutScores: CaptureFile = {
     ...capture,
-    cases: capture.cases.map((captured, index) =>
-      index === 0 ? { ...captured, recordScores: {} } : captured
-    )
+    cases: capture.cases.map((captured, index) => ({
+      ...captured,
+      ...WITHOUT_SCORES[index]
+    }))
   };
   const replay = await replayCapture({
     capture: withoutScores,
@@ -231,11 +237,16 @@ test("a case without the score of a pair the funnel needs is incomplete with mis
 
 test("a capture without the E3 channels is incomplete for the funnel with missing-funnel-inputs, and M0 still runs", async (t) => {
   const { capture, vectors } = await e3Capture(t);
+  const WITHOUT_CHANNELS: Record<
+    number,
+    Partial<CaptureFile["cases"][number]>
+  > = { 0: { channelsByDepth: undefined } };
   const e2Shaped: CaptureFile = {
     ...capture,
-    cases: capture.cases.map((captured, index) =>
-      index === 0 ? { ...captured, channelsByDepth: undefined } : captured
-    )
+    cases: capture.cases.map((captured, index) => ({
+      ...captured,
+      ...WITHOUT_CHANNELS[index]
+    }))
   };
   const replay = await replayCapture({
     capture: e2Shaped,
@@ -254,13 +265,15 @@ test("a capture without the E3 channels is incomplete for the funnel with missin
 
 test("a case that the capture marks incomplete cannot approve any variant, and reports the reason", async (t) => {
   const { capture, vectors } = await e3Capture(t);
+  const MARKED: Record<number, Partial<CaptureFile["cases"][number]>> = {
+    1: { incomplete: { reason: "evidence_missing" as const } }
+  };
   const marked: CaptureFile = {
     ...capture,
-    cases: capture.cases.map((captured, index) =>
-      index === 1
-        ? { ...captured, incomplete: { reason: "evidence_missing" as const } }
-        : captured
-    )
+    cases: capture.cases.map((captured, index) => ({
+      ...captured,
+      ...MARKED[index]
+    }))
   };
   const replay = await replayCapture({
     capture: marked,

@@ -6,7 +6,7 @@ import type { AgentProfileSummary } from "../src/core/types.js";
 type Row = {
   name: string;
   profile: Pick<AgentProfileSummary, "model" | "client">;
-  client: "claude-code" | undefined;
+  client: "claude-code" | "codex" | undefined;
 };
 
 const rows: Row[] = [
@@ -26,14 +26,14 @@ const rows: Row[] = [
     client: "claude-code"
   },
   {
-    name: "a Codex model without a Client line has no client until F5",
+    name: "a Codex model without a Client line has no client, so it must declare Client: codex",
     profile: { model: "gpt-6.1-sol" },
     client: undefined
   },
   {
-    name: "an explicit codex has no client until F5, even with a Claude model",
+    name: "an explicit codex is the codex client, even with a Claude model",
     profile: { model: "claude-haiku-5-5", client: "codex" },
-    client: undefined
+    client: "codex"
   },
   {
     name: "an unknown explicit client never falls back to the model prefix",

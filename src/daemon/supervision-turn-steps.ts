@@ -1,11 +1,19 @@
-import type { ClientAdapter } from "../core/client-adapters.js";
+import type { SupervisionAdapter } from "../core/client-adapters.js";
 import type { SupervisionTurn } from "../core/activation-supervision-types.js";
-import type { SessionBinding, SlotKey } from "../core/session-slots.js";
+import type {
+  SessionBinding,
+  SlotKey,
+  TokenTotalsRecord
+} from "../core/session-slots.js";
 import type { WorkspaceInfo } from "../core/types.js";
 import type { TurnTimeoutRead } from "./activation-turn-timeout-ledger.js";
 import type { ActivationServices } from "./activation-views.js";
 import type { SessionServices } from "./session-views.js";
-import { releaseBinding, withSlot } from "./session-transitions.js";
+import {
+  releaseBinding,
+  withoutSlot,
+  withSlot
+} from "./session-transitions.js";
 import type { ThreadFile } from "./thread-store.js";
 
 /**
@@ -29,14 +37,16 @@ export type LaunchPlan = {
   author: string;
   workspaceRoot: string;
   model: string;
-  adapter: ClientAdapter;
+  adapter: SupervisionAdapter;
   mode: "new" | "resume";
+  /** The native id the binding names. For a Codex thread not yet named, it is the pending marker. */
   sessionId: string;
   continuation: boolean;
   slot: SlotKey;
   generation: number;
   ownerToken: string;
   lastCostUsd: number | undefined;
+  lastTokenTotal: TokenTotalsRecord | undefined;
   /** The id of the recipient's own last message in the thread, or undefined when it has posted none. */
   cursor: string | undefined;
   turnTimeoutMinutes: number;
@@ -73,7 +83,8 @@ export function authorizedMinutesOf(turn: TurnTimeoutRead): number | undefined {
 
 /**
  * Releases a binding that the run still owns, and records the session's last cost when one was read.
- * A binding the run does not own comes back unchanged.
+ * A binding the run does not own comes back unchanged. A pending Codex binding names no session, so the
+ * run that still owns it removes the slot instead of releasing it.
  */
 export function releasedFile(input: {
   file: ThreadFile;
@@ -82,14 +93,44 @@ export function releasedFile(input: {
   turn: SupervisionTurn | undefined;
   endedAt: string;
   lastCostUsd: number | undefined;
+  lastTokenTotal?: TokenTotalsRecord;
+  /** The run's owner token. When given, a pending binding is removed only while it still carries that token. */
+  ownerToken?: string;
 }): ThreadFile {
-  const { file, slot, binding, turn, endedAt, lastCostUsd } = input;
+  const {
+    file,
+    slot,
+    binding,
+    turn,
+    endedAt,
+    lastCostUsd,
+    lastTokenTotal,
+    ownerToken
+  } = input;
   if (ownerTokenOf(binding, turn) === undefined) return file;
   if (binding === undefined) return file;
+  if (binding.nativeSessionPending === true) {
+    return pendingEndedFile(file, slot, binding, ownerToken);
+  }
   const ended = releaseBinding(binding, endedAt);
-  const next: SessionBinding =
+  const withCost: SessionBinding =
     lastCostUsd === undefined ? ended : { ...ended, lastCostUsd };
+  const next: SessionBinding =
+    lastTokenTotal === undefined ? withCost : { ...withCost, lastTokenTotal };
   return withSlot(file, slot, next);
+}
+
+/** A pending binding is removed only while the run's token is still its token; any other holder keeps it. */
+function pendingEndedFile(
+  file: ThreadFile,
+  slot: string,
+  binding: SessionBinding,
+  ownerToken: string | undefined
+): ThreadFile {
+  if (ownerToken !== undefined && binding.owner.ownerToken !== ownerToken) {
+    return file;
+  }
+  return withoutSlot(file, slot);
 }
 
 export function statusOf(result: {

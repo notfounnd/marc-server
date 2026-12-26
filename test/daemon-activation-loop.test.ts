@@ -19,6 +19,7 @@ import {
   bindWaiter,
   CLI_SESSION
 } from "./activation-daemon-fixtures.js";
+import { removeWorkspace } from "./daemon-session-http-fixtures.js";
 
 const CODEX = "codex-software-architect";
 const POLICY_BODY = { enabled: true, attemptCap: 2, pendingTtlMinutes: 1440 };
@@ -31,15 +32,11 @@ function mention(): string {
   return `marc://@${CODEX} please review the plan.`;
 }
 
-function delay(ms: number): Promise<void> {
-  return new Promise((resolve) => setTimeout(resolve, ms));
-}
-
 async function started(t: { after(fn: () => unknown): void }) {
   const daemon = await startDaemon([BOUND_CLIENT]);
   t.after(() => daemon.close());
   const ws = await workspaceWithThread();
-  t.after(() => fs.rm(ws.root, { recursive: true, force: true }));
+  t.after(() => removeWorkspace(ws.root));
   await registered(daemon, ws.info);
   await registerAgent(ws.root, {
     id: CODEX,
@@ -156,7 +153,7 @@ test("a repeated poll under a pause does not rewrite the state file", async (t) 
 
   assert.equal(parse(await poll(s, messageId, "run-1")).decision, "held");
   const before = (await fs.stat(stateFile(s))).mtimeMs;
-  await delay(30);
+  // The poll is the later event: the daemon answers it only after it has handled the held state.
   assert.equal(parse(await poll(s, messageId, "run-1")).decision, "held");
   assert.equal((await fs.stat(stateFile(s))).mtimeMs, before);
 });

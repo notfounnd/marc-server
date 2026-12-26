@@ -64,19 +64,20 @@ test("the common reference fixes one relevant set for both variants and limits e
 
 function caseOf(caseId: string): EvalCase {
   const found = dataset.cases.find((item) => item.id === caseId);
-  if (found === undefined)
-    throw new Error(`The fixture has no case ${caseId}.`);
-  return found;
+  assert.ok(found !== undefined, `The fixture has no case ${caseId}.`);
+  return found as EvalCase;
 }
 
 /** The fixture dataset with the deep group graded in layer 2 of case A1. */
 function withDeepGrade(source: EvalCase): EvalDataset {
+  const DEEP: Record<string, Pick<EvalCase, "layerJudgments">> = {
+    [source.id]: { layerJudgments: { 2: { [DEEP_GROUP]: 3 } } }
+  };
   return {
     ...dataset,
-    cases: dataset.cases.map((evalCase) =>
-      evalCase.id === source.id
-        ? { ...evalCase, layerJudgments: { 2: { [DEEP_GROUP]: 3 } } }
-        : evalCase
-    )
+    cases: dataset.cases.map((evalCase) => ({
+      ...evalCase,
+      ...DEEP[evalCase.id]
+    }))
   };
 }

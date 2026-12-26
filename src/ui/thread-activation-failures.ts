@@ -27,6 +27,7 @@ const REFUSAL_LINES: Partial<Record<string, string>> = {
   same_lead: "This architect already leads the thread.",
   not_awaiting:
     "This card is no longer waiting for approval. The panel shows its current state.",
+  expired: "This card has expired. The panel shows its current state.",
   not_declinable: "Only a card waiting for approval can be declined.",
   not_found:
     "This card is no longer in the thread. The panel shows the current state.",

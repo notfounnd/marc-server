@@ -1,7 +1,6 @@
 import * as React from "react";
-import { Label } from "@/components/ui/label";
-import { Switch } from "@/components/ui/switch";
 import type { Translate } from "./types.js";
+import { SwitchSettingField } from "./workspace-settings-switch.js";
 
 /** The listening default as the workspace memory actions hand it over: the value in force, and the save. */
 export type WorkspaceListening = {
@@ -24,22 +23,13 @@ export function ListeningDefaultField({
   t: Translate;
 }) {
   return (
-    <div className="workspace-settings-cycles-row">
-      <div className="workspace-settings-cycles-text">
-        <Label htmlFor="workspace-listening-default">
-          {t("Listen to threads by default")}
-        </Label>
-        <small>
-          {t(
-            "Off: the agent asks whether to listen when it starts on a thread. On: it listens and offers to stop."
-          )}
-        </small>
-      </div>
-      <Switch
-        id="workspace-listening-default"
-        checked={defaultOn}
-        onCheckedChange={(next: boolean) => void onSave(next)}
-      />
-    </div>
+    <SwitchSettingField
+      id="workspace-listening-default"
+      title="Listen to threads by default"
+      hint="Off: the agent asks whether to listen when it starts on a thread. On: it listens and offers to stop."
+      checked={defaultOn}
+      onSave={onSave}
+      t={t}
+    />
   );
 }

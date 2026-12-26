@@ -14,6 +14,7 @@ import {
   createSessionIdentity,
   type SessionIdentity
 } from "./session-identity.js";
+import { registerListenerTool } from "./listener-tool.js";
 import { registerThreadTools } from "./thread-tools.js";
 import { deadlineSourceOf } from "./deadline-notice.js";
 import { registerPermissionPromptTool } from "./permission-tool.js";
@@ -53,8 +54,7 @@ class ProtocolVersionGuidanceTransport extends StdioServerTransport {
 
 export function buildMcpServer(
   options: McpOptions = {},
-  coordinator = new McpToolCoordinator(undefined, deadlineSourceOf(options)),
-  identity: SessionIdentity = createProcessIdentity()
+  coordinator = new McpToolCoordinator(undefined, deadlineSourceOf(options))
 ): McpServer {
   const workspaceRoot = resolveWorkspace(options.workspace);
   const server = new McpServer(
@@ -68,8 +68,15 @@ export function buildMcpServer(
     }
   );
 
-  registerWorkspaceTools(server, coordinator, options, identity);
-  registerThreadTools(server, coordinator, workspaceRoot, options, identity);
+  registerWorkspaceTools(server, coordinator, options);
+  registerThreadTools(server, coordinator, workspaceRoot, options);
+  registerListenerTool(
+    server,
+    coordinator,
+    workspaceRoot,
+    options,
+    process.env
+  );
   registerAgentTools(server, coordinator, workspaceRoot);
   registerMemoryTools(server, workspaceRoot, coordinator);
   registerPermissionPromptTool(server, options);
@@ -86,11 +93,12 @@ function createProcessIdentity(): SessionIdentity {
 }
 
 export async function runMcpServer(options: McpOptions = {}): Promise<void> {
+  const identity = createProcessIdentity();
   const coordinator = new McpToolCoordinator(
     undefined,
-    deadlineSourceOf(options)
+    deadlineSourceOf(options),
+    identity.callOf
   );
-  const identity = createProcessIdentity();
   const cleanupHeartbeat = await startDaemonLeaseHeartbeat(options, identity);
   const transport = new ProtocolVersionGuidanceTransport();
   let shutdown: Promise<void> | undefined;
@@ -126,14 +134,11 @@ export async function runMcpServer(options: McpOptions = {}): Promise<void> {
   process.stdin.once("close", stop);
   process.once("SIGINT", stop);
   process.once("SIGTERM", stop);
-  const handle = serveStdio(
-    () => buildMcpServer(options, coordinator, identity),
-    {
-      legacy: "reject",
-      transport,
-      onerror: () => process.stderr.write("mARC MCP stdio transport error\n")
-    }
-  );
+  const handle = serveStdio(() => buildMcpServer(options, coordinator), {
+    legacy: "reject",
+    transport,
+    onerror: () => process.stderr.write("mARC MCP stdio transport error\n")
+  });
   const sdkOnMessage = transport.onmessage;
   transport.onmessage = (message) => {
     const unsupported = getUnsupportedProtocolVersion(message);

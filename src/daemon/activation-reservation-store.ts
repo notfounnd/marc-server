@@ -1,4 +1,9 @@
 import {
+  alreadyGranted,
+  withHandoffIfDelegated
+} from "./activation-handoff-write.js";
+import { markDelegated } from "../core/activation-reservation-records.js";
+import {
   judgeReservation,
   type ReservationInput
 } from "../core/activation-reservation.js";
@@ -22,6 +27,11 @@ import type { IdentityCheck } from "../core/waiter-identity.js";
 import { cyclesCountersOf } from "./activation-activity.js";
 import type { ThreadActivity } from "./activation-file.js";
 import { reasonOf } from "./activation-ledger.js";
+import {
+  delegatedGrantOf,
+  listeningAnswered,
+  type ListeningCheck
+} from "./supervision-listening.js";
 import {
   judgeFacts,
   readQueueFacts,
@@ -57,17 +67,27 @@ export async function reserveIn(
   workspace: WorkspaceInfo,
   threadId: string,
   request: ReservationRequest,
-  identity?: WaiterIdentity
+  identity?: WaiterIdentity,
+  listening?: ListeningCheck
 ): Promise<ReservationResponse> {
   const result = await services.threads.update<ReservationDecision>(
     scopeOf(workspace, threadId),
     async (file) => {
       const facts = await readQueueFacts(services, workspace, threadId);
-      const check = await checkOf(identity, file);
-      const decision = judgeInQueue(facts, file, request, check);
+      const verdict = await verdictOf(identity, file);
+      // The effective request names the holder that the delegation proved; the judgment, the write and the listening
+      // step all read the same one, so the marker's session is the principal's, not the route's empty holder.
+      const effective = requestOf(request, verdict);
+      const decision = judgeInQueue(facts, file, effective, verdict?.check);
+      const delegated = delegatedGrantOf(decision, verdict);
+      const written = withHandoffIfDelegated(
+        writeOf(file, decision, effective, verdict),
+        effective,
+        delegated && decision.write && !alreadyGranted(file, effective)
+      );
       return {
         value: decision,
-        file: decision.write ? applyDecision(file, decision) : undefined
+        file: await listeningAnswered(written, effective, delegated, listening)
       };
     }
   );
@@ -93,13 +113,46 @@ export function judgeInQueue(
   return judgeReservation(inputOf(request, facts, file, identityCheck));
 }
 
-/** The waiter's identity check, read in the step when a waiter asks; the supervisor's own requests have none. */
-async function checkOf(
+/** The verdict of a waiter's identity, read in the step when a waiter asks. The supervisor's requests have none. */
+type Verdict = { check: IdentityCheck; holder?: string; delegated: boolean };
+
+async function verdictOf(
   identity: WaiterIdentity | undefined,
   file: ThreadFile
-): Promise<IdentityCheck | undefined> {
+): Promise<Verdict | undefined> {
   if (identity === undefined) return undefined;
-  return identity(file);
+  const outcome = await identity(file);
+  if (typeof outcome === "string") return { check: outcome, delegated: false };
+  return {
+    check: outcome.check,
+    holder: outcome.holder,
+    delegated: true
+  };
+}
+
+/** A delegated verdict names the holder the reservation is judged for; otherwise the request's holder stands. */
+function requestOf(
+  request: ReservationRequest,
+  verdict: Verdict | undefined
+): ReservationRequest {
+  if (verdict?.holder === undefined) return request;
+  return { ...request, holder: verdict.holder };
+}
+
+/**
+ * The write of a judged decision. A delegated waiter whose wait id has no delegation writes nothing, since
+ * the judgment has no holder to record. A delegated write marks its record, so its grant is checked again.
+ */
+function writeOf(
+  file: ThreadFile,
+  decision: ReservationDecision,
+  request: ReservationRequest,
+  verdict: Verdict | undefined
+): ThreadFile | undefined {
+  if (!decision.write) return undefined;
+  if (verdict?.delegated !== true) return applyDecision(file, decision);
+  if (verdict.holder === undefined) return undefined;
+  return applyDecision(file, markDelegated(decision, request));
 }
 
 /**

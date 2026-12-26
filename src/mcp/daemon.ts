@@ -1,11 +1,13 @@
 import { randomUUID } from "node:crypto";
+import { IDENTIFIED_LEASE_TTL_MS } from "../core/client-identity.js";
 import { getWorkspaceInfo } from "../core/workspace.js";
 import type { WorkspaceInfo } from "../core/types.js";
 import type {
   ActivityRecord,
   ThreadActivitySnapshot
 } from "../core/thread-activity-markdown.js";
-import type { IdentityFields, SessionIdentity } from "./session-identity.js";
+import type { CallIdentity } from "./call-identity.js";
+import type { HeartbeatFields, SessionIdentity } from "./session-identity.js";
 import type { McpOptions } from "./types.js";
 
 export type DaemonConnection = {
@@ -73,7 +75,7 @@ export async function startDaemonLeaseHeartbeat(
       connection,
       clientId,
       workspace,
-      identity.fields()
+      identity.heartbeatFields()
     ).catch(() => undefined);
     pending.add(operation);
     void operation.finally(() => pending.delete(operation));
@@ -157,16 +159,16 @@ function requiredDaemonConnection(options: McpOptions): DaemonConnection {
 
 /**
  * Reports one thread activity to the daemon, which adopts or flags the session
- * slot. The caller must not await it: the tool result never depends on it.
+ * slot. The identity is the one of the call that posted the message, and no
+ * other call's. The caller must not await it: the tool result never depends on it.
  */
 export async function observeSessionActivity(
   options: McpOptions,
-  identity: SessionIdentity,
+  call: CallIdentity | undefined,
   activity: { workspaceRoot: string; threadId: string; agentId: string }
 ): Promise<void> {
   const connection = daemonConnection(options);
-  const nativeSessionId = identity.nativeSessionId;
-  if (!connection || nativeSessionId === undefined) return;
+  if (!connection || call === undefined) return;
 
   const observedAt = new Date().toISOString();
   const workspace = await getWorkspaceInfo(activity.workspaceRoot);
@@ -183,10 +185,11 @@ export async function observeSessionActivity(
       agentId: activity.agentId,
       observedAt,
       identity: {
-        nativeSessionId,
-        pid: identity.pid,
-        ppid: identity.ppid,
-        hostId: identity.hostId
+        client: call.client,
+        nativeSessionId: call.nativeSessionId,
+        pid: call.pid,
+        ppid: call.ppid,
+        hostId: call.hostId
       }
     })
   });
@@ -196,7 +199,7 @@ async function renewDaemonLease(
   connection: DaemonConnection,
   clientId: string,
   workspace: WorkspaceInfo,
-  identity: IdentityFields
+  heartbeat: HeartbeatFields
 ): Promise<void> {
   await fetch(
     new URL(
@@ -213,8 +216,8 @@ async function renewDaemonLease(
       body: JSON.stringify({
         workspaceId: workspace.id,
         clientType: "mcp",
-        ttlMs: 45_000,
-        ...identity
+        ttlMs: IDENTIFIED_LEASE_TTL_MS,
+        ...heartbeat
       })
     }
   );

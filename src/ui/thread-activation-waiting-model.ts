@@ -1,14 +1,22 @@
+import type { ActivationHostTarget } from "./activation-supervision-view.js";
+import {
+  POLICY_WAIT_TEXT,
+  type WaitText
+} from "./thread-activation-wait-texts.js";
 import type {
   ActivationHoldView,
+  ActivationHostPermissionView,
   ActivationPermissionView,
   ActivationSupervisionCard,
   ActivationSupervisionStatus,
-  ThreadActivationView
+  ThreadActivationView,
+  Translate
 } from "./types.js";
 
 /** The kinds of item the waiting section lists. The first four ask for an action; the rest only tell. */
 export type WaitingKind =
   | "permission"
+  | "host_permission"
   | "start"
   | "continue"
   | "retry"
@@ -18,7 +26,10 @@ export type WaitingKind =
   | "hold";
 
 /** The kinds that come from a card. A permission row and a hold row have their own shapes. */
-export type CardKind = Exclude<WaitingKind, "permission" | "hold">;
+export type CardKind = Exclude<
+  WaitingKind,
+  "permission" | "host_permission" | "hold"
+>;
 
 /** One row. Its key is unique within the section, so a re-render keeps the same row. */
 export type WaitingItem =
@@ -28,12 +39,18 @@ export type WaitingItem =
       card: ActivationSupervisionCard;
       request: ActivationPermissionView;
     }
+  | {
+      kind: "host_permission";
+      key: string;
+      request: ActivationHostPermissionView;
+    }
   | { kind: "hold"; key: string; hold: ActivationHoldView }
   | { kind: CardKind; key: string; card: ActivationSupervisionCard };
 
 /** The kinds that ask for a human action. Only these count on the ⚡ button. */
 const ACTIONABLE: readonly WaitingKind[] = [
   "permission",
+  "host_permission",
   "start",
   "continue",
   "retry"
@@ -42,6 +59,7 @@ const ACTIONABLE: readonly WaitingKind[] = [
 /** The order of the section: open permission requests, starts, failures with an action, turns, then waits. */
 const RANK: Record<WaitingKind, number> = {
   permission: 0,
+  host_permission: 0,
   start: 1,
   continue: 2,
   retry: 2,
@@ -97,21 +115,37 @@ function holdItemOf(hold: ActivationHoldView): WaitingItem {
   };
 }
 
+function hostItemOf(request: ActivationHostPermissionView): WaitingItem {
+  return {
+    kind: "host_permission",
+    key: `host_permission:${request.requestId}`,
+    request
+  };
+}
+
 /**
  * The rows of the waiting section, in their order. A card with open permission requests lists one row per
  * request; a card without requests lists one row. Final states have no row. Holds are rows without an action.
+ * Each open host request of the thread lists one row of its own.
  */
 export function waitingItemsOf(
-  view: Pick<ThreadActivationView, "supervision" | "holds"> | undefined
+  view:
+    | Pick<ThreadActivationView, "supervision" | "holds" | "hostPermissions">
+    | undefined
 ): WaitingItem[] {
   const cards = (view?.supervision ?? []).flatMap(itemsOfCard);
+  const hosts = (view?.hostPermissions ?? []).map(hostItemOf);
   const holds = (view?.holds ?? []).map(holdItemOf);
-  return [...cards, ...holds].sort((a, b) => RANK[a.kind] - RANK[b.kind]);
+  return [...cards, ...hosts, ...holds].sort(
+    (a, b) => RANK[a.kind] - RANK[b.kind]
+  );
 }
 
 /** The number on the section title and on the ⚡ button: only the rows that ask for an action. */
 export function waitingCountOf(
-  view: Pick<ThreadActivationView, "supervision" | "holds"> | undefined
+  view:
+    | Pick<ThreadActivationView, "supervision" | "holds" | "hostPermissions">
+    | undefined
 ): number {
   return waitingItemsOf(view).filter((item) => ACTIONABLE.includes(item.kind))
     .length;
@@ -140,6 +174,21 @@ const FAILURE_TITLE: Partial<Record<string, string>> = {
   session_not_found: "The linked session no longer exists",
   auth: "The client is not signed in",
   client_missing: "The client is not installed on this machine",
+  codex_cli_missing:
+    "Codex CLI not found. Install the Codex CLI and try again.",
+  codex_probe_failed:
+    "Codex CLI did not pass its startup check. Check that it starts in a terminal and try again.",
+  codex_capability_missing:
+    "The Codex CLI does not offer a feature this turn needs. Update the Codex CLI and try again.",
+  codex_workspace_untrusted: "Codex marks this folder as untrusted.",
+  codex_workspace_not_approved:
+    "This folder isn't approved in Codex yet. Open Codex here once and confirm.",
+  codex_required_mcp_failed:
+    "The turn did not start because a required tool server did not start in Codex. Check that Codex starts in a terminal, then try again.",
+  hosted_refused: "The Codex session did not accept the message",
+  hosted_unavailable: "The Codex session could not receive the message",
+  queue_unavailable: "The Codex queue could not deliver the message",
+  delivery_uncertain: "Delivery to the Codex session is uncertain",
   revoked: "The start was revoked before the turn began",
   error: "The turn failed"
 };
@@ -148,7 +197,7 @@ export function failureTitleKeyOf(reason: string | undefined): string {
   return FAILURE_TITLE[reason ?? ""] ?? "The turn failed";
 }
 
-export type WaitText = { title: string; detail: string };
+export type { WaitText };
 
 /** The en-US text of a wait, by the reason the daemon recorded. Unknown reasons read as a plain wait. */
 const WAIT_TEXT: Partial<Record<string, WaitText>> = {
@@ -175,11 +224,13 @@ const WAIT_TEXT: Partial<Record<string, WaitText>> = {
   },
   unknown: {
     title: "{{agent}}'s session state is unclear",
-    detail: "Check its sessions in the sessions menu, then mention it again"
+    detail:
+      "Check its sessions in the sessions menu. The mention is checked again on its own."
   },
   conflict: {
     title: "{{agent}} has conflicting sessions",
-    detail: "Check its sessions in the sessions menu, then mention it again"
+    detail:
+      "Check its sessions in the sessions menu. The mention is checked again on its own."
   },
   budget_exhausted: {
     title: "This stage used all its cycles",
@@ -196,7 +247,8 @@ const WAIT_TEXT: Partial<Record<string, WaitText>> = {
   ledger_invalid: {
     title: "The thread state file cannot be read",
     detail: "Recover the state in the activation panel"
-  }
+  },
+  ...POLICY_WAIT_TEXT
 };
 
 const WAIT_FALLBACK: WaitText = {
@@ -246,6 +298,12 @@ export function supervisionPathOf(
   return `${threadBase(workspaceId, threadId)}/activation/supervision/${action}`;
 }
 
+/** A span of time as its text: "23 h" or "42 min", translated through its key. */
+export function timeText(t: Translate, ms: number): string {
+  const duration = durationOf(ms);
+  return t(duration.key, { count: duration.count });
+}
+
 export function permissionPathOf(
   workspaceId: string,
   threadId: string,
@@ -255,6 +313,27 @@ export function permissionPathOf(
   return `${path}/${encodeURIComponent(requestId)}`;
 }
 
+/** The permission decision the panel sends: its request, its decision, and the host target of a host request. */
+export type PermissionActInput = {
+  requestId: string;
+  decision: PermissionDecision;
+  host?: ActivationHostTarget;
+};
+
+/**
+ * A permission decision names its request. A host request also names its host target, which the daemon reads
+ * from the body to answer the host. The daemon accepts only the panel's own decision.
+ */
+export function permissionRequest(
+  act: PermissionActInput,
+  workspaceId: string,
+  threadId: string
+): { path: string; body: unknown } {
+  const path = permissionPathOf(workspaceId, threadId, act.requestId);
+  if (act.host === undefined) return { path, body: { decision: act.decision } };
+  return { path, body: { decision: act.decision, host: act.host } };
+}
+
 function threadBase(workspaceId: string, threadId: string): string {
   return `/api/workspaces/${encodeURIComponent(workspaceId)}/threads/${encodeURIComponent(threadId)}`;
 }
@@ -262,6 +341,7 @@ function threadBase(workspaceId: string, threadId: string): string {
 /** Every key of this module, for the catalog test. Table keys are not literal t() calls. */
 export const WAITING_LABEL_KEYS: string[] = [
   "Waiting for you",
+  "Codex session",
   "{{count}} h",
   "{{count}} min",
   ...Object.values(FAILURE_TITLE).filter(

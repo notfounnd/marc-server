@@ -50,6 +50,12 @@ export type DaemonClient = {
   acquire(body: AcquireRequest): Promise<DaemonReply>;
   heartbeat(body: OwnerRef & { clientPid?: number }): Promise<DaemonReply>;
   release(body: OwnerRef): Promise<DaemonReply>;
+  /** POST the Copy route of a Codex session: the daemon holds the host and the owner, then answers the socket and id. */
+  codexCopy(
+    workspaceId: string,
+    threadId: string,
+    profile: string
+  ): Promise<DaemonReply>;
 };
 
 /** The child process as this module needs it. The production adapter wraps Node's ChildProcess. */
@@ -163,7 +169,13 @@ export function createDaemonClient(
       ),
     acquire: (body) => call("POST", "/api/sessions/acquire", body),
     heartbeat: (body) => call("POST", "/api/sessions/heartbeat", body),
-    release: (body) => call("POST", "/api/sessions/release", body)
+    release: (body) => call("POST", "/api/sessions/release", body),
+    codexCopy: (workspaceId, threadId, profile) =>
+      call(
+        "POST",
+        `/api/workspaces/${encodeURIComponent(workspaceId)}/threads/${encodeURIComponent(threadId)}/codex-copy`,
+        { profile }
+      )
   };
 }
 

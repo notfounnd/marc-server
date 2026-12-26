@@ -14,6 +14,19 @@ import type {
 import { FakeRerankingProvider } from "./memory-test-helpers.js";
 import { summaryProvenanceFixture } from "./memory-provenance-fixtures.js";
 
+/** The section title each record kind carries; the passages are the only ones with a section. */
+const SECTION_TITLE: Record<MemoryRecordKind, string | undefined> = {
+  identity: undefined,
+  summary: undefined,
+  section: undefined,
+  passage: "Result"
+};
+
+/** The title line of a reranking document, such as "Title: target title". */
+function titleLineOf(document: string): string {
+  return document.split("\n")[0] as string;
+}
+
 test("hybrid ranking never admits a lexical-only weak candidate", async () => {
   const reranker = new FakeRerankingProvider(() => [0.01]);
   const channels: MemorySearchChannels = {
@@ -28,8 +41,12 @@ test("hybrid ranking never admits a lexical-only weak candidate", async () => {
 });
 
 test("hybrid ranking uses title evidence only after semantic eligibility", async () => {
+  const scores: Record<string, number> = {
+    "Title: incidental title": 0.82,
+    "Title: target title": 0.8
+  };
   const reranker = new FakeRerankingProvider((_query, documents) =>
-    documents.map((document) => (document.includes("target") ? 0.8 : 0.82))
+    documents.map((document) => scores[titleLineOf(document)] as number)
   );
   const channels: MemorySearchChannels = {
     identities: [
@@ -57,15 +74,12 @@ test("hybrid ranking uses title evidence only after semantic eligibility", async
 });
 
 test("semantic recall hits carry the provenance of the matched record", async () => {
-  const rerankScores: Array<[string, number]> = [
-    ["target", 0.8],
-    ["incidental", 0.82]
-  ];
+  const scores: Record<string, number> = {
+    "Title: target title": 0.8,
+    "Title: incidental title": 0.82
+  };
   const reranker = new FakeRerankingProvider((_query, documents) =>
-    documents.map(
-      (document) =>
-        rerankScores.find(([threadId]) => document.includes(threadId))?.[1] ?? 0
-    )
+    documents.map((document) => scores[titleLineOf(document)] as number)
   );
   const channels: MemorySearchChannels = {
     identities: [
@@ -120,7 +134,7 @@ function record(threadId: string, kind: MemoryRecordKind): MemoryVectorRecord {
     relativeSummaryPath: `threads/${threadId}/SUMMARY.md`,
     reference: `marc://$${threadId}`,
     kind,
-    sectionTitle: kind === "passage" ? "Result" : undefined,
+    sectionTitle: SECTION_TITLE[kind],
     text,
     embeddingText: text,
     ...summaryProvenanceFixture(threadId, text)

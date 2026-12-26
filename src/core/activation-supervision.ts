@@ -2,6 +2,7 @@ import { belowFloor, isPending } from "./activation-supervision-records.js";
 import type {
   SlotFacts,
   SupervisionFacts,
+  SupervisionRecord,
   SupervisionStatus,
   SupervisionVerdict
 } from "./activation-supervision-types.js";
@@ -61,15 +62,34 @@ function refusedStep(facts: SupervisionFacts): SupervisionVerdict | undefined {
 }
 
 /**
- * A listening online slot wakes its own waiter, so no card is needed. A pending card that was made
- * earlier is superseded by that answer.
+ * A listening slot wakes its own waiter, so no card is needed. A pending card that was made earlier is
+ * superseded by that answer, unless a daemon listener takes it over (see isHostedHandoff). A hold on a daemon
+ * listener, hosted or open without remote, is not an answer: no waiter shows it, so the mention waits with the
+ * hold reason, as any held mention.
  */
 function listeningStep(
   facts: SupervisionFacts
 ): SupervisionVerdict | undefined {
-  if (!isListeningOnline(facts.slot)) return undefined;
+  if (!isListening(facts.slot)) return undefined;
+  if (isDaemonHold(facts)) return undefined;
   if (facts.existing === undefined) return none("listening");
+  if (isHostedHandoff(handoffOf(facts))) return none("listening");
   return { action: "update", status: "superseded", reason: "listening" };
+}
+
+/** A held mention on a daemon listener falls through to the hold row, so it waits with its hold reason. */
+function isDaemonHold(facts: SupervisionFacts): boolean {
+  return facts.reservation.status === "held" && daemonListeningOf(facts.slot);
+}
+
+function handoffOf(facts: SupervisionFacts): HandoffFacts {
+  return {
+    slot: facts.slot,
+    existing: facts.existing,
+    granted: facts.reservation.status === "granted",
+    messageAt: facts.messageAt,
+    floor: facts.floor
+  };
 }
 
 /**
@@ -84,7 +104,8 @@ function heldStep(facts: SupervisionFacts): SupervisionVerdict | undefined {
 
 /**
  * An unknown or conflicting slot waits. So does a live occupant on another host, or an online one
- * whose identity is not verified. An unbound or ended slot is never barred here.
+ * whose identity is not verified and whose occupant is not proven. A proven occupant is not barred
+ * as unverified: it reaches busy or notListening, which wait too. An unbound or ended slot is never barred here.
  */
 function barredSlotStep(
   facts: SupervisionFacts
@@ -137,9 +158,43 @@ function none(reason: string): SupervisionVerdict {
 function isBarred(slot: SlotFacts): boolean {
   if (slot.state === "unknown" || slot.state === "conflict") return true;
   if (slot.state === "reserved") return !slot.sameHost;
-  if (slot.state === "online") return !slot.sameHost || !slot.identityVerified;
+  if (slot.state === "online") {
+    return (
+      !slot.sameHost || !(slot.identityVerified || slot.occupantProven === true)
+    );
+  }
   return false;
 }
+
+/**
+ * The reasons of a waiting card that a periodic re-judge can clear: a slot change, a hold that ends, or a
+ * hosted start refusal that lasts until the next pass. A card that waits for the human's decision is not listed.
+ * A new hold or refusal reason must be listed here and given a label in the panel.
+ */
+export const REJUDGE_WAITING_REASONS: ReadonlySet<string> = new Set([
+  "busy",
+  "not_listening",
+  "unknown",
+  "conflict",
+  "other_host",
+  "identity_unverified",
+  "checking_sessions",
+  "hosted_not_listening",
+  "paused",
+  "policy_disabled",
+  "policy_not_ready",
+  "turn_timeout_tampered",
+  "turn_timeout_unreadable",
+  "workspace_paused",
+  "budget_exhausted",
+  "revision_mismatch",
+  "policy_tampered",
+  "settings_tampered",
+  "policy_outdated",
+  "ledger_restored",
+  "ledger_lost",
+  "ledger_invalid"
+]);
 
 function barredReasonOf(slot: SlotFacts): string {
   if (slot.state === "unknown" || slot.state === "conflict") return slot.state;
@@ -154,8 +209,48 @@ function isBusy(slot: SlotFacts): boolean {
 
 /**
  * Only a listener on this host counts: its waiter reserves here. A listener on another host is barred
- * as an occupant of another host, so no card is silently dropped for it.
+ * as an occupant of another host, so no card is silently dropped for it. A verified delegated wait counts
+ * for an online or an unknown slot, since its lease can expire while the host stays alive. A hosted session
+ * listening on the daemon's own channel, or a TUI open without remote that the codex queue reaches, counts the same way.
+ * Any other unknown slot is still barred.
  */
-function isListeningOnline(slot: SlotFacts): boolean {
-  return slot.state === "online" && slot.sameHost && slot.details.listening;
+function isListening(slot: SlotFacts): boolean {
+  if (!slot.sameHost) return false;
+  if (slot.delegatedListening === true || daemonListeningOf(slot))
+    return slot.state === "online" || slot.state === "unknown";
+  return slot.state === "online" && slot.details.listening;
+}
+
+/** The facts of a hosted handoff: the slot, the mention's card if any, its grant, and its floor. */
+export type HandoffFacts = {
+  slot: SlotFacts | undefined;
+  existing: SupervisionRecord | undefined;
+  granted: boolean;
+  messageAt: string;
+  floor: string | undefined;
+};
+
+/** A slot the daemon delivers to: a hosted Codex session, or a TUI open without remote that the codex queue reaches. */
+export function daemonListeningOf(slot: SlotFacts | undefined): boolean {
+  if (slot === undefined) return false;
+  return slot.hostedListening === true || slot.queueListening === true;
+}
+
+/** The route of a daemon delivery: the App Server answers for a hosted session, and the codex queue for any other. */
+export function deliveryRouteOf(slot: SlotFacts): "hosted" | "queue" {
+  return slot.hostedListening === true ? "hosted" : "queue";
+}
+
+/**
+ * True when a granted mention above its floor goes to the daemon's delivery start: its slot is a daemon listener on
+ * this host, hosted or queue, and its card, if any, is still pending. A pending card is handed over, not superseded,
+ * so the start delivers it once, as a fresh candidate. A settled, starting or running card never is.
+ */
+export function isHostedHandoff(facts: HandoffFacts): boolean {
+  if (!facts.granted) return false;
+  if (!daemonListeningOf(facts.slot) || facts.slot?.sameHost !== true) {
+    return false;
+  }
+  if (belowFloor(facts.messageAt, facts.floor)) return false;
+  return facts.existing === undefined || isPending(facts.existing.status);
 }

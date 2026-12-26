@@ -131,18 +131,17 @@ test("count writes the pairs of every case, and a capture above the limit is ref
 
 test("the evidence of a case is located in a passage, or reported missing with the reason that keeps the case incomplete", async (t) => {
   const quote = "Rotacionar o token do daemon periodicamente com seguranca";
+  const EVIDENCE: Record<string, Partial<EvalDataset["cases"][number]>> = {
+    A1: {
+      evidence: [{ sourcePath: `threads/${THREAD_TOKEN}/SUMMARY.md`, quote }]
+    }
+  };
   const withEvidence: EvalDataset = {
     ...dataset,
-    cases: dataset.cases.map((evalCase) =>
-      evalCase.id === "A1"
-        ? {
-            ...evalCase,
-            evidence: [
-              { sourcePath: `threads/${THREAD_TOKEN}/SUMMARY.md`, quote }
-            ]
-          }
-        : evalCase
-    )
+    cases: dataset.cases.map((evalCase) => ({
+      ...evalCase,
+      ...EVIDENCE[evalCase.id]
+    }))
   };
   const indexed = await runCapture({
     threadsRoot: await threadsWithChat(t),
@@ -157,21 +156,22 @@ test("the evidence of a case is located in a passage, or reported missing with t
   assert.ok((located?.evidence?.[0]?.passageIds.length ?? 0) > 0);
   assert.equal(located?.incomplete, undefined);
 
+  const MISSING: Record<string, Partial<EvalDataset["cases"][number]>> = {
+    A1: {
+      evidence: [
+        {
+          sourcePath: `threads/${THREAD_RULES}/SUMMARY.md`,
+          quote: "Esta frase nao existe em nenhum resumo"
+        }
+      ]
+    }
+  };
   const missingEvidence: EvalDataset = {
     ...dataset,
-    cases: dataset.cases.map((evalCase) =>
-      evalCase.id === "A1"
-        ? {
-            ...evalCase,
-            evidence: [
-              {
-                sourcePath: `threads/${THREAD_RULES}/SUMMARY.md`,
-                quote: "Esta frase nao existe em nenhum resumo"
-              }
-            ]
-          }
-        : evalCase
-    )
+    cases: dataset.cases.map((evalCase) => ({
+      ...evalCase,
+      ...MISSING[evalCase.id]
+    }))
   };
   const missing = await runCapture({
     threadsRoot: await threadsWithChat(t),

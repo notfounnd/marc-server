@@ -1,5 +1,6 @@
 import { randomUUID } from "node:crypto";
 import { isRecord } from "../core/activation-rules.js";
+import { clientFieldOf } from "../core/client-identity.js";
 import type { WorkspaceInfo } from "../core/types.js";
 import {
   agentAdvanceIn,
@@ -8,8 +9,8 @@ import {
   verifyIdentityIn
 } from "./activation-agent-advance.js";
 import {
-  emitChanged,
   invalidBody,
+  judgmentChanged,
   refuse,
   textFieldsOf
 } from "./activation-route-io.js";
@@ -141,7 +142,7 @@ async function postAgentAdvance(
   if (outcome.decision === "refused") {
     return json(context.response, 409, outcome);
   }
-  emitChanged(context, target.workspace.id, target.threadId);
+  await judgmentChanged(context, target.workspace, target.threadId);
   json(context.response, 200, outcome);
 }
 
@@ -175,7 +176,7 @@ async function respondStage(
   if (outcome.decision === "refused") {
     return refuse(context.response, outcome.reason, 409);
   }
-  emitChanged(context, target.workspace.id, target.threadId);
+  await judgmentChanged(context, target.workspace, target.threadId);
   json(
     context.response,
     200,
@@ -187,7 +188,7 @@ function nowOf(): string {
   return new Date().toISOString();
 }
 
-/** The identity as the MCP's `identity.fields()` sends it. Without a native session, nothing can verify. */
+/** The identity of the calling MCP call, as the MCP sends it. Without a native session, nothing can verify. */
 function observedIdentityOf(value: unknown): ObservedIdentity | undefined {
   if (!isRecord(value)) return undefined;
   if (
@@ -197,7 +198,10 @@ function observedIdentityOf(value: unknown): ObservedIdentity | undefined {
     return undefined;
   if (!Number.isInteger(value.pid) || !Number.isInteger(value.ppid))
     return undefined;
+  const client = clientFieldOf(value.client);
+  if (client === "invalid") return undefined;
   return {
+    client,
     nativeSessionId: value.nativeSessionId,
     pid: Number(value.pid),
     ppid: Number(value.ppid),

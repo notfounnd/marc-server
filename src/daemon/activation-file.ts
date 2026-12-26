@@ -2,6 +2,7 @@ import {
   isCyclesPerStage,
   type CyclesAuthorization
 } from "../core/activation-cycles.js";
+import type { HandoffMarker } from "../core/activation-handoff.js";
 import type { PauseInterval } from "../core/activation-pauses.js";
 import type { SupervisionState } from "../core/activation-supervision-types.js";
 import {
@@ -9,6 +10,7 @@ import {
   type TurnTimeoutAuthorization
 } from "../core/activation-turn-timeout.js";
 import { isOptionalSupervision } from "./activation-supervision-file.js";
+import { isOptionalListeners, type ListenerState } from "./listener-file.js";
 import type {
   LegacyCounters,
   StageCounters
@@ -35,7 +37,17 @@ export type ThreadActivity = {
   legacyStages?: Record<string, LegacyCounters>;
   /** The human's Approve per architect. Valid only under the policy revision it was given with; a save clears them. */
   approvals?: ActivationApproval[];
+  /** The switch of the policy as the last save or disable left it. Absent in files written before this field. */
+  enabled?: boolean;
+  /** The mark of the last enable: mentions written at or before it never become cards. */
+  enabledThrough?: EnableMark;
 };
+
+/**
+ * The last message of CHAT.md when the policy was enabled, and the instant of that enable. The message is
+ * the position that counts; the instant only decides when the message is no longer listed.
+ */
+export type EnableMark = { messageId?: string; at: string };
 
 /** One Approve of an architect in this thread, under the policy revision in force at the time. */
 export type ActivationApproval = {
@@ -58,6 +70,8 @@ export type ThreadExtras = {
   recoveries?: RecoveryRecord[];
   /** Reservations by message and recipient. Bounded; the pruning floor is `prunedThrough`. */
   reservations?: ReservationRecord[];
+  /** Handoff markers of granted reservations, each valid for a window. A malformed entry is skipped on read. */
+  handoffs?: HandoffMarker[];
   /** Newest message time among the pruned reservations. It only moves forward. */
   prunedThrough?: string;
   /** Stage moves, human or agent, bounded. */
@@ -70,6 +84,8 @@ export type ThreadExtras = {
   leadChanges?: LeadChange[];
   /** The supervisor's cards and the per-recipient floors. Absent means an empty state. */
   supervision?: SupervisionState;
+  /** The delegated listeners: pending enrollments and confirmed delegations. Absent means none. */
+  listeners?: ListenerState;
 };
 
 /** The workspace file: the current pause and the bounded history of closed and open pauses. */
@@ -133,12 +149,14 @@ export function isThreadExtras(value: Record<string, unknown>): boolean {
     isOptionalRecoveries(value.recoveries) &&
     isOptionalActivation(value.activation) &&
     isOptionalReservations(value.reservations) &&
+    (value.handoffs === undefined || Array.isArray(value.handoffs)) &&
     isOptionalText(value.prunedThrough) &&
     isOptionalHistory(value.stageHistory) &&
     isOptionalUiMessages(value.uiMessages) &&
     isOptionalText(value.lead) &&
     isOptionalLeadChanges(value.leadChanges) &&
-    isOptionalSupervision(value.supervision)
+    isOptionalSupervision(value.supervision) &&
+    isOptionalListeners(value.listeners)
   );
 }
 
@@ -246,8 +264,19 @@ function isOptionalActivation(value: unknown): boolean {
     isText(value.currentStage) &&
     isRecordOf(value.stages, isStoredStage) &&
     isOptionalLegacyStages(value.legacyStages) &&
-    isOptionalApprovals(value.approvals)
+    isOptionalApprovals(value.approvals) &&
+    isOptionalEnabled(value.enabled) &&
+    isOptionalEnableMark(value.enabledThrough)
   );
+}
+
+function isOptionalEnabled(value: unknown): boolean {
+  return value === undefined || typeof value === "boolean";
+}
+
+function isOptionalEnableMark(value: unknown): boolean {
+  if (value === undefined) return true;
+  return isRecord(value) && isOptionalText(value.messageId) && isText(value.at);
 }
 
 function isOptionalApprovals(value: unknown): boolean {

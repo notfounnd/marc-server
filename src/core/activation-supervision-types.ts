@@ -1,5 +1,9 @@
 import type { FixedStage } from "./activation-stages.js";
-import type { SlotDetails, SlotStateName } from "./session-slots.js";
+import type {
+  SlotDetails,
+  SlotStateName,
+  TokenTotalsRecord
+} from "./session-slots.js";
 
 /** The states of one supervision card. Only waiting and awaiting_confirmation are pending. */
 export const SUPERVISION_STATUSES = [
@@ -25,6 +29,13 @@ export type SupervisionOutcome = {
   costUsd?: number;
   denials: number;
   failure?: string;
+  /**
+   * The tokens of one App Server turn, as the delta of the thread's running total. Absent when the count was
+   * not read. Tokens and dollars are never added together, so a Codex turn has no costUsd.
+   */
+  tokens?: TokenTotalsRecord;
+  /** A readable reason for a failure that the reason alone does not say, such as a missing executable. */
+  detail?: string;
 };
 
 /**
@@ -47,6 +58,14 @@ export type SupervisionTurn = {
   runningAt?: string;
   /** True only on a turn the daemon started without a card, under an approval the human gave in this thread. */
   auto?: boolean;
+  /** True only on a delivery the daemon made to a hosted Codex session, which has no process of its own. */
+  hosted?: true;
+  /** True only on a delivery the daemon made with `codex queue` to a TUI open without remote. It is set with hosted. */
+  queue?: true;
+  /** The version of the client executable the turn ran with, when the client has one (Codex). */
+  clientVersion?: string;
+  /** Where that client executable was found, for example "npm via PATH", when the client has one (Codex). */
+  clientOrigin?: string;
 };
 
 /** One card per mention and recipient, kept in the thread's activity state. */
@@ -88,6 +107,28 @@ export type SlotFacts = {
   sameHost: boolean;
   /** The identity of the occupant was verified against the live sources. */
   identityVerified: boolean;
+  /**
+   * An online occupant whose live reason proves that a client holds the session: an owner, a native resume, a fresh
+   * identified call, a turn, a listener, an idle host or a notified delivery. It is not an identity check. A proven
+   * occupant whose identity is not verified waits as busy or not_listening, never as identity_unverified, and it
+   * never starts a turn. Absent means not proven.
+   */
+  occupantProven?: boolean;
+  /**
+   * A delegated wait of the slot is verified by the strict evidence. Only this flag lets an unknown slot count
+   * as listening. Absent means not verified, so every other case keeps its verdict.
+   */
+  delegatedListening?: boolean;
+  /**
+   * A hosted Codex session listens on the daemon's own channel and subscription, under its host's current generation.
+   * It counts like a verified delegated wait, and absent means not verified.
+   */
+  hostedListening?: boolean;
+  /**
+   * A TUI open without remote, on this host, that the daemon reaches with `codex queue`: its owner is alive, it is
+   * not a remote client, and its native id is the slot's. It counts like a hosted listener, and absent means not verified.
+   */
+  queueListening?: boolean;
 };
 
 /** Everything one pass of the table reads. The caller reads it inside the thread's queue. */

@@ -44,3 +44,16 @@ test("the marc-ops skill names exit codes 8 and 9 with the same actions", () => 
     /9 daemon_unavailable, so the activation daemon of a governed thread could not be reached: do not re-arm, and tell the human/
   );
 });
+
+test("the listening topic and the marc-ops skill name exit code 10 as a turn the daemon runs once, with no listener armed", () => {
+  const helper = marcHelper("listening", {
+    workspaceRoot: "/srv/repo",
+    runtime: POSIX_RUNTIME
+  }) as Record<string, unknown>;
+  const notes = (helper.notes as string[]).join(" ");
+  assert.match(notes, /10 supervised_turn, the mARC daemon started this turn/);
+  assert.match(
+    WORKSPACE_SKILL,
+    /10 supervised_turn, the mARC daemon started this turn/
+  );
+});

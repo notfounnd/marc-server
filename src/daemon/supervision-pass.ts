@@ -1,7 +1,9 @@
 import { judgeSupervision } from "../core/activation-supervision.js";
+import { repliedAfter } from "../core/activation-supervision-replies.js";
 import {
   advanceFloor,
   belowFloor,
+  expireState,
   expiresAtFor,
   findRecord,
   isPending,
@@ -10,6 +12,7 @@ import {
   upsertRecord
 } from "../core/activation-supervision-records.js";
 import type {
+  SlotFacts,
   SupervisionRecord,
   SupervisionState,
   SupervisionVerdict
@@ -18,8 +21,7 @@ import type { FixedStage } from "../core/activation-stages.js";
 import { slotKey } from "../core/session-slots.js";
 import { mentionsProfile } from "../core/thread-mentions.js";
 import type { ChatMessage, WorkspaceInfo } from "../core/types.js";
-import type { ThreadActivity } from "./activation-file.js";
-import { isApprovedAt } from "./activation-activity.js";
+import { afterEnableMark } from "./activation-enable-mark.js";
 import { readQueueFacts, type QueueFacts } from "./activation-queue-facts.js";
 import { judgeInQueue } from "./activation-reservation-store.js";
 import type { CardRef } from "./supervision-start.js";
@@ -36,6 +38,8 @@ import {
   supportedArchitectsOf
 } from "./supervision-facts.js";
 import type { SupervisionOptions } from "./supervision-runner.js";
+import { hostedCardsOf, type HostedCard } from "./supervision-hosted-cards.js";
+import { autoCardsOf, revisionOf } from "./supervision-auto-cards.js";
 
 /** The request a verdict is judged with. It is never written, so its run id only names the judgment. */
 const VERDICT_RUN = "verdict";
@@ -52,12 +56,27 @@ export type PassInput = {
 export type PassOutcome = "changed" | "unchanged";
 
 /**
- * What a pass hands the service: the outcome, and the awaiting cards whose architect already holds a valid
- * approval in this thread. Those cards may start without a card; the service starts them outside the queue.
+ * What a pass hands the service: the outcome, the awaiting cards whose architect already holds a valid
+ * approval in this thread, and the pairs a hosted Codex session may receive. Both kinds start outside the
+ * pass, through the queue; a hosted pair has no card yet, so the pass never writes one for it.
  */
-export type PassResult = { outcome: PassOutcome; autoCards: CardRef[] };
+export type PassResult = {
+  outcome: PassOutcome;
+  autoCards: CardRef[];
+  hostedCards: HostedCard[];
+};
 
-const NO_PASS: PassResult = { outcome: "unchanged", autoCards: [] };
+const NO_PASS: PassResult = {
+  outcome: "unchanged",
+  autoCards: [],
+  hostedCards: []
+};
+
+/** The state a pass judged, and the hosted candidates it found on the way. */
+type Judgment = { state: SupervisionState; hostedCards: HostedCard[] };
+
+/** A verdict with the slot facts it was judged on. The short-circuit rows judge no slot, so they carry none. */
+type Judged = { verdict: SupervisionVerdict; slot?: SlotFacts };
 
 /** One mention and one architect it names, the unit a pass judges. */
 type Pair = { message: ChatMessage; recipient: string };
@@ -87,9 +106,14 @@ export async function runSupervisionPass(
       const ttlMinutes = pendingTtlOf(facts);
       if (ttlMinutes === undefined) return { value: NO_PASS };
       const recipients = await supportedArchitectsOf(input.workspace);
-      const pairs = mentionPairs(facts.messages, recipients);
-      const current = supervisionOf(file);
-      const next = await judgePairs(
+      const pairs = afterEnableMark(
+        mentionPairs(facts.messages, recipients),
+        facts.messages,
+        file.activation
+      );
+      // Due cards expire before any judgment reads them, so a start never sees a card past its deadline.
+      const current = expireState(supervisionOf(file), input.options.now());
+      const { state: next, hostedCards } = await judgePairs(
         input,
         facts,
         file,
@@ -98,41 +122,19 @@ export async function runSupervisionPass(
         ttlMinutes
       );
       const autoCards = autoCardsOf(next, file.activation, revisionOf(facts));
-      const outcome: PassOutcome = next === current ? "unchanged" : "changed";
-      if (next === current) return { value: { outcome, autoCards } };
+      // The judgment rebuilds the state even when no record changes, so the content decides.
+      const unchanged =
+        JSON.stringify(next) === JSON.stringify(supervisionOf(file));
+      const outcome: PassOutcome = unchanged ? "unchanged" : "changed";
+      if (unchanged) return { value: { outcome, autoCards, hostedCards } };
       return {
-        value: { outcome, autoCards },
+        value: { outcome, autoCards, hostedCards },
         file: { ...file, supervision: next }
       };
     }
   );
   if (result.status !== "done") return NO_PASS;
   return result.value;
-}
-
-/** The awaiting cards whose architect holds an approval under the revision in force. */
-function autoCardsOf(
-  state: SupervisionState,
-  activation: ThreadActivity | undefined,
-  revision: string | undefined
-): CardRef[] {
-  return state.records
-    .filter(
-      (record) =>
-        record.status === "awaiting_confirmation" &&
-        isApprovedAt(activation, record.recipient, revision)
-    )
-    .map((record) => ({
-      messageId: record.messageId,
-      recipient: record.recipient
-    }));
-}
-
-/** The revision of a policy that is ready. A policy that is not ready has none, so no approval counts. */
-function revisionOf(facts: QueueFacts): string | undefined {
-  return facts.policy.status === "ready"
-    ? facts.policy.policy.revision
-    : undefined;
 }
 
 /** The pending TTL of a ready and enabled policy. Anything else answers undefined: no card is judged. */
@@ -165,12 +167,15 @@ async function judgePairs(
   start: SupervisionState,
   pairs: readonly Pair[],
   ttlMinutes: number
-): Promise<SupervisionState> {
+): Promise<Judgment> {
   let state = start;
+  const hostedCards: HostedCard[] = [];
   for (const pair of pairs) {
-    state = await judgePair(input, facts, file, state, pair, ttlMinutes);
+    const judged = await judgePair(input, facts, file, state, pair, ttlMinutes);
+    state = judged.state;
+    hostedCards.push(...judged.hostedCards);
   }
-  return state;
+  return { state, hostedCards };
 }
 
 async function judgePair(
@@ -180,7 +185,7 @@ async function judgePair(
   state: SupervisionState,
   pair: Pair,
   ttlMinutes: number
-): Promise<SupervisionState> {
+): Promise<Judgment> {
   const { message, recipient } = pair;
   const existing = findRecord(state.records, message.id, recipient);
   const decision = judgeInQueue(facts, file, {
@@ -196,38 +201,49 @@ async function judgePair(
     binding !== undefined &&
     decision.status === "granted" &&
     (existing === undefined || isPending(existing.status));
-  const verdict = await verdictOf({
+  const judged = await verdictOf({
     input,
+    file,
     binding,
     existing,
     pair,
-    replied: repliedAfter(facts.messages, pair),
+    replied: repliedAfter(
+      facts.messages,
+      pair.message,
+      pair.recipient,
+      file.reservations ?? []
+    ),
     granted: decision,
     deferred,
     floor: state.floors[recipient]
   });
-  return applyVerdict(state, {
-    verdict,
-    existing,
-    pair,
-    stage: decision.stage,
-    now: input.options.now(),
-    ttlMinutes
-  });
-}
-
-/** True when the recipient posted after the mention, so the mention needs no card. */
-function repliedAfter(messages: readonly ChatMessage[], pair: Pair): boolean {
-  const mentioned = Date.parse(pair.message.timestamp);
-  return messages.some(
-    (message) =>
-      message.agentId === pair.recipient &&
-      Date.parse(message.timestamp) > mentioned
-  );
+  return {
+    state: applyVerdict(state, {
+      verdict: judged.verdict,
+      existing,
+      pair,
+      stage: decision.stage,
+      now: input.options.now(),
+      ttlMinutes
+    }),
+    hostedCards: hostedCardsOf({
+      verdict: judged.verdict,
+      slot: judged.slot,
+      existing,
+      granted: decision.status === "granted",
+      messageId: message.id,
+      messageAt: message.timestamp,
+      recipient,
+      floor: state.floors[recipient],
+      stage: decision.stage,
+      ttlMinutes
+    })
+  };
 }
 
 type VerdictInput = {
   input: PassInput;
+  file: ThreadFile;
   binding: ThreadFile["slots"][string] | undefined;
   existing: SupervisionRecord | undefined;
   pair: Pair;
@@ -241,15 +257,16 @@ type VerdictInput = {
  * The verdict of one pair, by dispatch: a reply comes first, then a presence-dependent card in the grace
  * window, and otherwise the slot table of the supervision judgment.
  */
-async function verdictOf(context: VerdictInput): Promise<SupervisionVerdict> {
-  if (context.replied) return repliedVerdict(context.existing);
-  if (context.deferred) return checkingVerdict(context);
+async function verdictOf(context: VerdictInput): Promise<Judged> {
+  if (context.replied) return { verdict: repliedVerdict(context.existing) };
+  if (context.deferred) return { verdict: checkingVerdict(context) };
   const slot = await slotFactsOf(
     context.input.sessions,
     context.input.workspace,
-    context.binding
+    context.binding,
+    context.file
   );
-  return judgeSupervision({
+  const verdict = judgeSupervision({
     reservation: {
       status: context.granted.status,
       reason: context.granted.reason
@@ -259,6 +276,7 @@ async function verdictOf(context: VerdictInput): Promise<SupervisionVerdict> {
     messageAt: context.pair.message.timestamp,
     floor: context.floor
   });
+  return { verdict, slot };
 }
 
 /** A pending card of a mention the recipient answered is superseded. Anything else needs no card. */

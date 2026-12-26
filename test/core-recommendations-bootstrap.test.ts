@@ -165,7 +165,11 @@ test("distinguishes bootstrap from recommendation refresh and preserves JSON for
   assert.match(skill, /Refreshing recommendations does not replace bootstrap/);
   assert.match(
     rules,
-    /Run `workspace_update_recommendations` before starting work on a thread/
+    /Run `workspace_update_recommendations` once per session, when you start work on a thread; later turns and mentions on the same thread do not repeat it\./
+  );
+  assert.match(
+    rules,
+    /Before you reply to a mention, check whether your reply to it is already in the thread; answer each mention once\./
   );
   assert.match(
     skill,

@@ -129,8 +129,14 @@ test("retrying a failed thread read does not repeat creation", async () => {
     apiGet: async <T>() => {
       getCount += 1;
       effects.push(`get-${getCount}`);
-      if (getCount === 1) throw new Error("Temporary read failure");
-      return payload as T;
+      // Exactly two reads happen: the first fails, the second answers with the payload.
+      const replies: Array<() => T> = [
+        () => {
+          throw new Error("Temporary read failure");
+        },
+        () => payload as T
+      ];
+      return (replies[getCount - 1] as () => T)();
     },
     apiPost: async <T>() => {
       postCount += 1;

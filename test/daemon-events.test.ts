@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { waitUntil } from "./wait-until.js";
 import { EventEmitter } from "node:events";
 import path from "node:path";
 import test from "node:test";
@@ -19,12 +20,11 @@ class FakeResponse extends EventEmitter {
 }
 
 async function waitFor(assertion: () => boolean): Promise<void> {
-  const deadline = Date.now() + 500;
-  while (Date.now() < deadline) {
-    if (assertion()) return;
-    await new Promise((resolve) => setTimeout(resolve, 5));
-  }
-  assert.fail("Timed out waiting for event bus state.");
+  await waitUntil(assertion, {
+    timeoutMs: 500,
+    intervalMs: 5,
+    describe: () => "The event bus state"
+  });
 }
 
 function workspaceChangedCount(response: FakeResponse): number {
@@ -32,7 +32,8 @@ function workspaceChangedCount(response: FakeResponse): number {
     .length;
 }
 
-test("does not poll memory rebuild state without UI clients", async () => {
+test("does not poll memory rebuild state without UI clients", async (t) => {
+  t.mock.timers.enable({ apis: ["setInterval"] });
   const info = await tempWorkspace();
   let checks = 0;
   const events = new UiEventBus(undefined, {
@@ -46,7 +47,8 @@ test("does not poll memory rebuild state without UI clients", async () => {
 
   try {
     await events.watchWorkspace({ ...info, marcPath: missingMarcPath });
-    await new Promise((resolve) => setTimeout(resolve, 20));
+    // Virtual time: a poll scheduled for these 20 ms would have run during this tick.
+    t.mock.timers.tick(20);
     assert.equal(checks, 0);
   } finally {
     events.close();
@@ -56,9 +58,13 @@ test("does not poll memory rebuild state without UI clients", async () => {
 test("sends workspace changes only for memory rebuild state transitions", async () => {
   const info = await tempWorkspace();
   let rebuilding = false;
+  let reads = 0;
   const events = new UiEventBus(undefined, {
     memoryRebuildIntervalMs: 5,
-    readMemoryRebuildActive: async () => rebuilding
+    readMemoryRebuildActive: async () => {
+      reads += 1;
+      return rebuilding;
+    }
   });
   const response = new FakeResponse();
   const missingMarcPath = path.join(info.marcPath, "missing-workspace");
@@ -66,12 +72,14 @@ test("sends workspace changes only for memory rebuild state transitions", async 
   try {
     await events.watchWorkspace({ ...info, marcPath: missingMarcPath });
     events.connect(response as never);
-    await new Promise((resolve) => setTimeout(resolve, 20));
+    await waitFor(() => reads > 0);
     response.writes.length = 0;
 
     rebuilding = true;
     await waitFor(() => workspaceChangedCount(response) === 1);
-    await new Promise((resolve) => setTimeout(resolve, 20));
+    // A later poll proves the bus already read the state after the change: three more reads, and no second change.
+    const seen = reads;
+    await waitFor(() => reads >= seen + 3);
     assert.equal(workspaceChangedCount(response), 1);
 
     rebuilding = false;

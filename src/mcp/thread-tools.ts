@@ -14,7 +14,7 @@ import { fetchThreadActivity, observeSessionActivity } from "./daemon.js";
 import { gatedSchema, toolError, withBootstrap } from "./responses.js";
 import { postMessageWithActivation } from "./message-post-stamp.js";
 import { withResolvedThread } from "./resolved-thread.js";
-import type { SessionIdentity } from "./session-identity.js";
+import type { CallIdentity } from "./call-identity.js";
 import { McpToolCoordinator, registerMcpTool } from "./tool-registration.js";
 import type { McpOptions } from "./types.js";
 import type { CallToolResult, McpServer } from "@modelcontextprotocol/server";
@@ -24,8 +24,7 @@ export function registerThreadTools(
   server: McpServer,
   coordinator: McpToolCoordinator,
   workspaceRoot: string,
-  options: McpOptions,
-  identity: SessionIdentity
+  options: McpOptions
 ): void {
   registerMcpTool(
     server,
@@ -96,7 +95,7 @@ export function registerThreadTools(
           "Optional. A fixed stage strictly ahead of the current one: planning, execution or review. Only the lead's post advances. Free text is accepted here and refused by the daemon, so the message is never blocked."
         )
     }),
-    async (input) => {
+    async (input, call) => {
       const posted: { message?: ChatMessage } = {};
       const result = await withBootstrap(input, async () => {
         posted.message = await postMessageWithActivation(
@@ -111,7 +110,7 @@ export function registerThreadTools(
           },
           input.advanceTo === undefined
             ? undefined
-            : { to: input.advanceTo, identity: identity.fields() }
+            : { to: input.advanceTo, identity: call }
         );
         return posted.message;
       });
@@ -120,7 +119,7 @@ export function registerThreadTools(
         message: posted.message,
         agentId: input.agentId,
         options,
-        identity
+        call
       });
       return result;
     }
@@ -252,11 +251,11 @@ function reportPostedActivity(
     message: ChatMessage | undefined;
     agentId: string;
     options: McpOptions;
-    identity: SessionIdentity;
+    call: CallIdentity | undefined;
   }
 ): void {
   if (result.isError === true || activity.message === undefined) return;
-  void observeSessionActivity(activity.options, activity.identity, {
+  void observeSessionActivity(activity.options, activity.call, {
     workspaceRoot: activity.workspaceRoot,
     threadId: activity.message.threadId,
     agentId: activity.agentId

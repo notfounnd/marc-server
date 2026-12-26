@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { eventHasThreadId } from "./daemon-event-blocks.js";
 import fs from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
@@ -6,6 +7,7 @@ import test from "node:test";
 import { loadDaemonConfig } from "../src/daemon/config.js";
 import { createDaemonServer } from "../src/daemon/server.js";
 import { initWorkspace } from "../src/core/workspace.js";
+import { waitUntil } from "./wait-until.js";
 
 async function tempDir(prefix: string): Promise<string> {
   return fs.mkdtemp(path.join(os.tmpdir(), prefix));
@@ -47,16 +49,16 @@ async function createHarness(): Promise<{
 function readSseChunk(
   reader: ReadableStreamDefaultReader<Uint8Array>
 ): Promise<ReadableStreamReadResult<Uint8Array>> {
-  return new Promise((resolve, reject) => {
-    const timer = setTimeout(
-      () => reject(new Error("Timed out waiting for server event")),
-      2000
-    );
-    reader
-      .read()
-      .then(resolve, reject)
-      .finally(() => clearTimeout(timer));
+  let settled = false;
+  const read = reader.read().finally(() => {
+    settled = true;
   });
+  const deadline = waitUntil(() => settled, {
+    timeoutMs: 2000,
+    intervalMs: 10,
+    describe: () => "The server event"
+  });
+  return Promise.all([read, deadline]).then(([chunk]) => chunk);
 }
 
 test("daemon creates a canonical thread that appears in the workspace list", async () => {
@@ -110,15 +112,23 @@ test("daemon creates a canonical thread that appears in the workspace list", asy
 
     let eventData = "";
     let eventBlock: string | undefined;
-    while (!eventBlock) {
-      const chunk = await readSseChunk(reader);
-      assert.equal(chunk.done, false);
-      eventData += decoder.decode(chunk.value, { stream: true });
-      eventBlock = eventData
-        .split("\n\n")
-        .find((block) => eventHasThreadId(block, created.id));
-    }
-    const payloadLine = eventBlock
+    await waitUntil(
+      async () => {
+        const chunk = await readSseChunk(reader);
+        assert.equal(chunk.done, false);
+        eventData += decoder.decode(chunk.value, { stream: true });
+        eventBlock = eventData
+          .split("\n\n")
+          .find((block) => eventHasThreadId(block, created.id));
+        return eventBlock !== undefined;
+      },
+      {
+        timeoutMs: 20_000,
+        intervalMs: 10,
+        describe: () => "The thread event"
+      }
+    );
+    const payloadLine = (eventBlock as string)
       .split("\n")
       .find((line) => line.startsWith("data: "));
     assert.ok(payloadLine);
@@ -207,18 +217,6 @@ test("daemon creates a canonical thread that appears in the workspace list", asy
     server.close();
   }
 });
-
-function eventHasThreadId(block: string, threadId: string): boolean {
-  if (!block.startsWith("event: workspace-changed\n")) return false;
-  const payloadLine = block
-    .split("\n")
-    .find((line) => line.startsWith("data: "));
-  if (!payloadLine) return false;
-  const payload = JSON.parse(payloadLine.slice("data: ".length)) as {
-    threadId?: string;
-  };
-  return payload.threadId === threadId;
-}
 
 test("daemon rejects invalid thread creation payloads without writing a thread", async () => {
   const { baseUrl, server, workspace } = await createHarness();

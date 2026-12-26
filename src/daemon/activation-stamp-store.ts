@@ -2,6 +2,7 @@ import { readThreadPolicy } from "../core/activation-policy-store.js";
 import {
   confirmReservation,
   prepareStamp,
+  reservationKey,
   UI_MESSAGE_LIMIT,
   type ConfirmDecision,
   type ConfirmInput,
@@ -26,7 +27,13 @@ import {
   viewOf,
   type ActivationServices
 } from "./activation-views.js";
-import type { ThreadScope, ThreadStore, ThreadUpdate } from "./thread-store.js";
+import type { GrantCheck } from "./listener-verify.js";
+import type {
+  ThreadFile,
+  ThreadScope,
+  ThreadStore,
+  ThreadUpdate
+} from "./thread-store.js";
 
 /**
  * The stamp answer. `expectedStage` is the stage the thread stands on now, which the MCP sends
@@ -48,18 +55,37 @@ export type ConfirmResponse =
 export async function prepareStampIn(
   threads: ThreadStore,
   scope: ThreadScope,
-  agentId: string
+  agentId: string,
+  grant?: GrantCheck
 ): Promise<StampResponse> {
   const view = await threads.read(scope);
   if (view.status === "invalid") {
     return { decision: "unavailable", reason: view.reason };
   }
   const current = stageOfActivation(view.file.activation);
-  return {
-    decision: "stamp",
-    expectedStage: current,
-    ...prepareStamp(view.file.reservations ?? [], current, agentId)
-  };
+  const prepared = prepareStamp(view.file.reservations ?? [], current, agentId);
+  const refusal = await grantRefusalOf(view.file, prepared.reservation, grant);
+  if (refusal !== undefined)
+    return { decision: "unavailable", reason: refusal };
+  return { decision: "stamp", expectedStage: current, ...prepared };
+}
+
+/**
+ * The reason a delegated grant cannot be stamped or confirmed now, or undefined when it can. Only a grant
+ * marked as delegated is checked again; any other grant passes without a read.
+ */
+async function grantRefusalOf(
+  file: ThreadFile,
+  reservation: string | undefined,
+  grant: GrantCheck | undefined
+): Promise<string | undefined> {
+  const record = (file.reservations ?? []).find(
+    (item) => reservation !== undefined && reservationKey(item) === reservation
+  );
+  if (record?.via !== "delegation" || grant === undefined) return undefined;
+  const check = await grant(file, record);
+  if (check === "verified") return undefined;
+  return "identity_unverified";
 }
 
 /**
@@ -70,7 +96,8 @@ export async function confirmIn(
   threads: ThreadStore,
   workspace: WorkspaceInfo,
   threadId: string,
-  input: ConfirmInput
+  input: ConfirmInput,
+  grant?: GrantCheck
 ): Promise<ConfirmResponse> {
   const messages = await messagesOfThreadInWorkspace(workspace, threadId);
   const written = isWrittenBy(messages, {
@@ -81,9 +108,13 @@ export async function confirmIn(
   if (!written) return { decision: "refused", reason: "message_not_written" };
   const result = await threads.update<ConfirmDecision>(
     scopeOf(workspace, threadId),
-    (file) => {
+    async (file) => {
       const decision = confirmReservation(file.reservations ?? [], input);
       if (decision.decision !== "answered") return { value: decision };
+      const refusal = await grantRefusalOf(file, input.reservation, grant);
+      if (refusal !== undefined) {
+        return { value: { decision: "refused", reason: refusal } };
+      }
       return {
         value: decision,
         file: { ...file, reservations: decision.records }

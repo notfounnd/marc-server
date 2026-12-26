@@ -3,7 +3,6 @@ import type { McpServer } from "@modelcontextprotocol/server";
 import test from "node:test";
 import { registerThreadTools } from "../src/mcp/thread-tools.js";
 import { McpToolCoordinator } from "../src/mcp/tool-registration.js";
-import type { SessionIdentity } from "../src/mcp/session-identity.js";
 import type { McpOptions } from "../src/mcp/types.js";
 
 type CapturedTool = {
@@ -27,8 +26,7 @@ function capturedTools(): Record<string, CapturedTool> {
     server,
     new McpToolCoordinator(),
     "/unused",
-    {} as McpOptions,
-    {} as SessionIdentity
+    {} as McpOptions
   );
   return tools;
 }

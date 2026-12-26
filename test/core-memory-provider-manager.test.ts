@@ -5,39 +5,60 @@ import {
   type MemoryInferenceClient
 } from "../src/core/memory/index.js";
 import type { MemoryInferenceRequest } from "../src/core/memory/inference-protocol.js";
+import type { MemoryInferenceRole } from "../src/core/memory/model-config.js";
 import { tempWorkspace } from "./memory-test-helpers.js";
+
+type Reply = Awaited<ReturnType<MemoryInferenceClient["request"]>>;
+
+/** The reply the fake gives to each action it names. */
+const REPLIES: Record<string, (request: MemoryInferenceRequest) => Reply> = {
+  prepare: () => ({ prepared: true }),
+  memoryUsage: () => ({
+    memoryUsage: {
+      arrayBuffers: 1,
+      external: 2,
+      heapTotal: 3,
+      heapUsed: 4,
+      rss: 5
+    }
+  }),
+  rerank: (request) => ({
+    scores: (request as { documents: string[] }).documents.map(() => 1)
+  }),
+  interpret: () => ({ text: "0" })
+};
+
+/** The reply to every other action: an embedding of one vector. */
+const EMBEDDING: (request: MemoryInferenceRequest) => Reply = () => ({
+  vectors: [[1]]
+});
 
 class FakeInferenceClient implements MemoryInferenceClient {
   disposeCalls = 0;
   requests: MemoryInferenceRequest[] = [];
+  /** Settles when the manager disposes this client, so a test waits for the event itself. */
+  readonly disposed: Promise<void>;
+  private markDisposed: () => void = () => undefined;
 
-  async request(request: MemoryInferenceRequest) {
+  constructor() {
+    this.disposed = new Promise<void>((resolve) => {
+      this.markDisposed = resolve;
+    });
+  }
+
+  async request(request: MemoryInferenceRequest): Promise<Reply> {
     this.requests.push(request);
-    if (request.action === "prepare") return { prepared: true } as const;
-    if (request.action === "memoryUsage")
-      return {
-        memoryUsage: {
-          arrayBuffers: 1,
-          external: 2,
-          heapTotal: 3,
-          heapUsed: 4,
-          rss: 5
-        }
-      } as const;
-    if (request.action === "rerank")
-      return { scores: request.documents.map(() => 1) } as const;
-    if (request.action === "interpret") return { text: "0" } as const;
-    return {
-      vectors: request.action === "embedQuery" ? [[1]] : [[1]]
-    } as const;
+    return (REPLIES[request.action] ?? EMBEDDING)(request);
   }
 
   async dispose(): Promise<void> {
     this.disposeCalls += 1;
+    this.markDisposed();
   }
 }
 
-test("reuses an inference worker within the idle TTL and terminates it afterward", async () => {
+test("reuses an inference worker within the idle TTL and terminates it afterward", async (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
   const info = await tempWorkspace();
   const clients: FakeInferenceClient[] = [];
   const manager = new MemoryInferenceManager(() => {
@@ -54,7 +75,8 @@ test("reuses an inference worker within the idle TTL and terminates it afterward
 
   assert.equal(clients.length, 1);
   assert.equal(clients[0]?.requests.length, 2);
-  await waitFor(() => clients[0]?.disposeCalls === 1);
+  t.mock.timers.tick(10);
+  await (clients[0] as FakeInferenceClient).disposed;
 
   await manager.disposeAll();
   assert.equal(clients[0]?.disposeCalls, 1);
@@ -98,7 +120,15 @@ test("keeps inference workers isolated by workspace and role", async () => {
   await manager.disposeAll();
 });
 
-test("applies idle TTL independently for each inference role", async () => {
+/** Idle time before each role's worker is disposed: the interpretation role keeps its worker longer. */
+const IDLE_TTL_MS: Record<MemoryInferenceRole, number> = {
+  embedding: 10,
+  interpretation: 80,
+  reranking: 10
+};
+
+test("applies idle TTL independently for each inference role", async (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
   const info = await tempWorkspace();
   const clients = new Map<string, FakeInferenceClient>();
   const manager = new MemoryInferenceManager(
@@ -107,7 +137,7 @@ test("applies idle TTL independently for each inference role", async () => {
       clients.set(role, client);
       return client;
     },
-    (role) => (role === "interpretation" ? 80 : 10)
+    (role) => IDLE_TTL_MS[role]
   );
 
   await manager.run(info, "embedding", {
@@ -120,18 +150,12 @@ test("applies idle TTL independently for each inference role", async () => {
     variants: ["toogle", "toggle"]
   });
 
-  await waitFor(() => clients.get("embedding")?.disposeCalls === 1);
+  t.mock.timers.tick(IDLE_TTL_MS.embedding);
+  await (clients.get("embedding") as FakeInferenceClient).disposed;
   assert.equal(clients.get("interpretation")?.disposeCalls, 0);
-  await waitFor(() => clients.get("interpretation")?.disposeCalls === 1);
+
+  t.mock.timers.tick(IDLE_TTL_MS.interpretation - IDLE_TTL_MS.embedding);
+  await (clients.get("interpretation") as FakeInferenceClient).disposed;
 
   await manager.disposeAll();
 });
-
-async function waitFor(predicate: () => boolean): Promise<void> {
-  const deadline = Date.now() + 1_000;
-  while (Date.now() < deadline) {
-    if (predicate()) return;
-    await new Promise((resolve) => setTimeout(resolve, 5));
-  }
-  throw new Error("Timed out waiting for inference worker disposal.");
-}

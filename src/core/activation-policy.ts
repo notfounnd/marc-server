@@ -8,6 +8,10 @@ import {
   type Rule,
   type ValidationError
 } from "./activation-rules.js";
+import type {
+  PolicyView,
+  ThreadPolicyRead
+} from "./activation-policy-store.js";
 
 /**
  * Policy version 2. It holds only the switch, the mode and the two limits. Participants
@@ -59,6 +63,26 @@ export function participantsOf(profiles: readonly ProfileRef[]): string[] {
   return profiles
     .filter((profile) => profile.role === "architect")
     .map((profile) => profile.id);
+}
+
+/** An unreadable policy is shown as absent to the state, and its errors are shown to the human. */
+export function viewOf(stored: ThreadPolicyRead): PolicyView {
+  if (stored.status === "invalid") return { status: "none" };
+  return stored;
+}
+
+export function isEnabled(view: PolicyView): boolean {
+  if (view.status === "outdated") return view.enabled;
+  if (view.status === "ready") return view.policy.enabled;
+  return false;
+}
+
+/**
+ * Whether a thread's policy is on. An absent or invalid policy is off. The daemon's listener routes and the
+ * `marc wait` refusal of a Codex profile read it, so both keep the same rule.
+ */
+export function policyOnOf(stored: ThreadPolicyRead): boolean {
+  return isEnabled(viewOf(stored));
 }
 
 /**

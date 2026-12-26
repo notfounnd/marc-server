@@ -20,6 +20,7 @@ import {
   workspaceWithThread,
   type Reply
 } from "./daemon-session-http-fixtures.js";
+import { removeWorkspace } from "./daemon-session-http-fixtures.js";
 
 /** A second architect the mentions wake, on the same Claude client as the first. */
 export const SECOND = "claude-second-architect";
@@ -80,7 +81,8 @@ export async function startSupervised(
     presence: {
       hostId: "supervision-host",
       now: () => clock.ms,
-      runAgents: async () => "[]"
+      runAgents: async () => "[]",
+      readCodexProcesses: async () => ({ status: "available", resumes: [] })
     },
     registry: {
       newOwnerToken: () => "supervision-owner",
@@ -121,14 +123,7 @@ export async function supervisedThread(
   const daemon = await startSupervised(clock, runs, extra);
   t.after(() => daemon.close());
   const ws = await workspaceWithThread();
-  t.after(() =>
-    fs.rm(ws.root, {
-      recursive: true,
-      force: true,
-      maxRetries: 10,
-      retryDelay: 100
-    })
-  );
+  t.after(() => removeWorkspace(ws.root));
   await registered(daemon, ws.info);
   await registerAgent(ws.root, {
     id: SECOND,

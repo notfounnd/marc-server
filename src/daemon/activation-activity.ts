@@ -15,7 +15,11 @@ import {
   type StageCounters,
   type StoredStage
 } from "../core/activation-stages.js";
-import type { ActivationApproval, ThreadActivity } from "./activation-file.js";
+import type {
+  ActivationApproval,
+  EnableMark,
+  ThreadActivity
+} from "./activation-file.js";
 
 /**
  * Pure rules of the thread's activation state. The ledger applies them inside each
@@ -55,11 +59,14 @@ export function stageForSave(
  * The activity after an authorized save. Fixed-stage counters keep cycles and grants; any
  * F3a counter moves to legacyStages as history. Passes are never converted into cycles.
  * The approvals are not carried over: a save clears them, so each architect asks again.
+ * The save leaves the policy switched on. The mark is the one the caller decided: a new mark when the policy
+ * was switched on by this save, or the mark it already had when the policy stayed on.
  */
 export function activityAfterSave(
   previous: ThreadActivity | undefined,
   pin: AuthorizationPin,
-  stage: FixedStage
+  stage: FixedStage,
+  mark?: EnableMark
 ): ThreadActivity {
   return {
     authorizedRevision: pin.revision,
@@ -69,7 +76,9 @@ export function activityAfterSave(
     legacyStages: {
       ...previous?.legacyStages,
       ...legacyCountersOf(previous?.stages)
-    }
+    },
+    enabled: true,
+    ...(mark === undefined ? {} : { enabledThrough: mark })
   };
 }
 

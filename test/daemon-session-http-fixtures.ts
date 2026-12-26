@@ -5,6 +5,7 @@ import os from "node:os";
 import path from "node:path";
 import { loadDaemonConfig } from "../src/daemon/config.js";
 import { createDaemonServer } from "../src/daemon/server.js";
+import type { CodexResumeFact } from "../src/core/process-table.js";
 import {
   OS_PROCESS_TABLE,
   type ProcessTablePort
@@ -18,9 +19,20 @@ import {
 import type { WorkspaceInfo } from "../src/core/types.js";
 import type { MarcRuntime } from "../src/mcp/listening-command.js";
 import { HOST, NOW, iso } from "./daemon-session-fixtures.js";
+import type { CodexHostServices } from "../src/daemon/codex-host-services.js";
 
 export const TOKEN = "route-secret";
 export const ARCHITECT = "claude-software-architect";
+
+/** On Windows a lock handle just released may still hold its directory, so the removal retries instead of failing. */
+export function removeWorkspace(root: string): Promise<void> {
+  return fs.rm(root, {
+    recursive: true,
+    force: true,
+    maxRetries: 10,
+    retryDelay: 100
+  });
+}
 
 /** The runtime the copied commands start from. It is fixed, so no test depends on how it was started. */
 export const MARC_RUNTIME: MarcRuntime = {
@@ -49,23 +61,28 @@ export type PresenceClock = { now: number };
 /**
  * A daemon with an agents runner and a clock, fixed at NOW unless a test passes its own. By default it reports
  * no live process; a test passes the live client processes it wants the presence to resolve, and nothing else
- * changes. The process table is the operating system's unless a test passes its own.
+ * changes. The process table is the operating system's unless a test passes its own. No Codex resume runs unless a
+ * test passes the resumes the host's table shows.
  */
 export async function startDaemon(
   live: readonly LiveProcess[] = [],
   processes: ProcessTablePort = OS_PROCESS_TABLE,
-  clock: PresenceClock = { now: NOW }
+  clock: PresenceClock = { now: NOW },
+  codexHosts?: (dataDir: string) => CodexHostServices,
+  resumes: CodexResumeFact[] = []
 ): Promise<Started> {
   const dataDir = await fs.mkdtemp(
     path.join(os.tmpdir(), "marc-session-routes-")
   );
   const config = await loadDaemonConfig({ dataDir, token: TOKEN, port: 0 });
   const server = await createDaemonServer(config, {
+    codexHosts: codexHosts?.(dataDir),
     memoryRecall: recallMemory,
     presence: {
       hostId: HOST,
       now: () => clock.now,
-      runAgents: async () => JSON.stringify(live)
+      runAgents: async () => JSON.stringify(live),
+      readCodexProcesses: async () => ({ status: "available", resumes })
     },
     registry: {
       now: () => iso(NOW),

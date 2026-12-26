@@ -103,6 +103,18 @@ test("the managed skill states the listening default and its two paths", () => {
   assert.match(WORKSPACE_SKILL, /A mention is a signal, not an order/);
 });
 
+test("the managed skill carries the Codex policy rule and never turns the feature on", () => {
+  assert.match(
+    WORKSPACE_SKILL,
+    /Codex: mentions wake the session only when the thread's activation policy is on/
+  );
+  assert.match(WORKSPACE_SKILL, /`codex_listening_policy_off`/);
+  assert.match(
+    WORKSPACE_SKILL,
+    /mARC never turns the feature on in the shared server and never edits the user's Codex configuration/
+  );
+});
+
 test("the timeout next step re-arms only when the listening default is on", () => {
   const text = NEXT_STEP.timeout({ status: "timeout" }, "thread-x");
   assert.match(

@@ -110,20 +110,53 @@ export function buildOpenCommand(input: OpenCommandInput): MarcCommand {
   });
 }
 
+/** The inputs of the `marc codex-open` line: the runtime and paths of `marc open`, without its --new flag. */
+export type CodexOpenCommandInput = Omit<OpenCommandInput, "newSession">;
+
+/**
+ * The `marc codex-open` line of a remote Copy: the workspace, the thread's 8-hex suffix and the profile, quoted the
+ * way `marc open` quotes its own. The data directory and the URL appear only when they differ from the defaults. It
+ * runs from any folder with the runtime of the server, and it never carries the token.
+ */
+export function buildCodexOpenCommand(
+  input: CodexOpenCommandInput
+): MarcCommand {
+  return buildMarcCommand({
+    runtime: input.runtime,
+    subcommand: "codex-open",
+    args: [
+      "--workspace",
+      { path: input.workspaceRoot },
+      "--thread",
+      threadSuffix(input.threadId),
+      "--profile",
+      input.profile,
+      ...dataDirArgs(input),
+      ...daemonUrlArgs(input)
+    ]
+  });
+}
+
 /** The 8-hex suffix of a thread ID, which `marc open` resolves. A thread ID without one stays whole. */
 export function threadSuffix(threadId: string): string {
   return threadId.match(/-([0-9a-f]{8})$/)?.[1] ?? threadId;
 }
 
+/** The paths a command names only when they differ from the defaults. */
+type CommandPaths = Pick<
+  OpenCommandInput,
+  "workspaceRoot" | "dataDir" | "daemonUrl" | "defaultDaemonUrl"
+>;
+
 /** The data directory is named only when it is not the workspace's .marc-daemon, which marc open finds by itself. */
-function dataDirArgs(input: OpenCommandInput): MarcArg[] {
+function dataDirArgs(input: CommandPaths): MarcArg[] {
   const workspaceDir = path.join(input.workspaceRoot, ".marc-daemon");
   if (path.resolve(input.dataDir) === path.resolve(workspaceDir)) return [];
   return ["--data-dir", { path: input.dataDir }];
 }
 
 /** The daemon URL is named only when it is not the default address. */
-function daemonUrlArgs(input: OpenCommandInput): MarcArg[] {
+function daemonUrlArgs(input: CommandPaths): MarcArg[] {
   if (input.daemonUrl === input.defaultDaemonUrl) return [];
   return ["--daemon-url", input.daemonUrl];
 }

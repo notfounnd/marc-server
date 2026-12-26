@@ -21,6 +21,7 @@ import {
   type ActivationSettingsInput
 } from "../core/activation-settings-input.js";
 import { DEFAULT_TURN_TIMEOUT_MINUTES } from "../core/activation-turn-timeout.js";
+import { codexSettingsInputOf } from "../core/codex-copy-mode.js";
 import { listeningSettingsInputOf } from "../core/listening-settings-input.js";
 import type { ActivationServices } from "./activation-routes.js";
 import type { TurnTimeoutRead } from "./activation-turn-timeout-ledger.js";
@@ -55,6 +56,7 @@ type WorkspaceSettingsBody = Partial<{
     cyclesPerStage: number;
   }>;
   listening: Partial<{ defaultOn: boolean }>;
+  codex: Partial<{ copyMode: string }>;
 }>;
 
 type MemoryRebuildBody = Partial<{
@@ -282,12 +284,14 @@ function workspaceSettingsInput(body: unknown): SettingsSave | undefined {
   const activation = activationSettingsInputOf(input.activation);
   if (activation === "invalid") return undefined;
   const listening = listeningSettingsInputOf(input.listening);
-  if (listening === "invalid") return undefined;
+  const codex = codexSettingsInputOf(input.codex);
+  if (listening === "invalid" || codex === "invalid") return undefined;
   return {
     input: {
       memory: { autoRebuild, embeddingBatchSize },
       ...(activation === undefined ? {} : { activation }),
-      ...(listening === undefined ? {} : { listening })
+      ...(listening === undefined ? {} : { listening }),
+      ...(codex === undefined ? {} : { codex })
     },
     activation
   };

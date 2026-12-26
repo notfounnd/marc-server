@@ -29,7 +29,7 @@ function recordingFetch(
       url: String(input),
       method: init?.method ?? "",
       authorization: headers.authorization,
-      body: typeof init?.body === "string" ? init.body : undefined
+      body: init?.body as string | undefined
     });
     return new Response(text, { status });
   }) as typeof fetch;

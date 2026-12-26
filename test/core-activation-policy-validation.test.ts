@@ -29,6 +29,7 @@ const VALID_V2 = {
 type ValidationRow = {
   name: string;
   input: unknown;
+  ok: boolean;
   field: string | undefined;
 };
 
@@ -36,30 +37,41 @@ const VALIDATION_ROWS: ValidationRow[] = [
   {
     name: "a complete version 2 policy is valid",
     input: VALID_V2,
+    ok: true,
     field: undefined
   },
   {
     name: "version 1 is not a v2 policy",
     input: { ...VALID_V2, version: 1 },
+    ok: false,
     field: "version"
   },
   {
     name: "a non-boolean switch is refused",
     input: { ...VALID_V2, enabled: "yes" },
+    ok: false,
     field: "enabled"
   },
   {
     name: "attemptCap above five is out of range",
     input: { ...VALID_V2, attemptCap: 9 },
+    ok: false,
     field: "attemptCap"
   },
-  { name: "a missing policy is never valid", input: undefined, field: "policy" }
+  {
+    name: "a missing policy is never valid",
+    input: undefined,
+    ok: false,
+    field: "policy"
+  }
 ];
 
 for (const row of VALIDATION_ROWS) {
   test(`validate: ${row.name}`, () => {
     const result = validatePolicy(row.input);
-    const first = result.ok ? undefined : result.errors[0]?.field;
+    assert.equal(result.ok, row.ok);
+    const first = (result as { errors?: Array<{ field: string }> }).errors?.[0]
+      ?.field;
     assert.equal(first, row.field);
   });
 }

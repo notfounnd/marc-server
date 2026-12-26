@@ -14,6 +14,7 @@ import {
   runSummaryUpdateProcess,
   tempWorkspace
 } from "./core-thread-summary-fixtures.js";
+import { waitUntil } from "./wait-until.js";
 import {
   threadWriteResource,
   withWorkspaceWriteLock
@@ -175,21 +176,24 @@ test("different thread resources do not share the summary write lock", async (t)
     }
   );
   await entered;
-  let timer: NodeJS.Timeout | undefined;
+  let completed = false;
   try {
     const secondWrite = writeThreadSummary(workspace, {
       threadId: second.id,
       body: "Independent."
     });
-    const completed = await Promise.race([
-      secondWrite.then(() => true),
-      new Promise<boolean>(
-        (resolve) => (timer = setTimeout(() => resolve(false), 5000))
-      )
-    ]);
-    assert.equal(completed, true);
+    const finished = secondWrite.then(() => {
+      completed = true;
+    });
+    // The rejection, if any, surfaces at the await below; this branch only keeps it from being unhandled meanwhile.
+    finished.catch(() => undefined);
+    await waitUntil(() => completed, {
+      timeoutMs: 5000,
+      intervalMs: 10,
+      describe: () => "The independent summary write"
+    });
+    await finished;
   } finally {
-    clearTimeout(timer);
     releaseLock();
     await heldLock;
   }

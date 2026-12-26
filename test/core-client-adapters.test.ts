@@ -117,64 +117,49 @@ for (const row of envRows) {
 }
 
 const promptBase = {
-  threadId: "thread-x",
   profile: "reviewer",
+  threadId: "thread-x",
   messageId: "msg_1",
   author: "architect",
-  deadline: "2026-11-10T13:00:00.000Z"
+  session: "new" as const
 };
 
-const promptRows: {
-  name: string;
-  cursor: string | undefined;
-  fragments: string[];
-}[] = [
-  {
-    name: "the prompt names the author, the message, the thread and the deadline",
-    cursor: "msg_0",
-    fragments: [
-      "architect",
-      "msg_1",
-      "marc://$thread-x",
-      "2026-11-10T13:00:00.000Z"
-    ]
-  },
-  {
-    name: "the prompt reads the thread after the stored cursor",
-    cursor: "msg_0",
-    fragments: ["after message msg_0 with thread_read_since"]
-  },
-  {
-    name: "the prompt reads the whole thread when the profile has no cursor",
-    cursor: undefined,
-    fragments: ["read the whole thread with thread_read"]
-  },
-  {
-    name: "the prompt asks for progress before long work",
-    cursor: undefined,
-    fragments: [
-      "Post your progress with message_post before any long piece of work"
-    ]
-  },
-  {
-    name: "the prompt forbids arming marc wait in the turn",
-    cursor: undefined,
-    fragments: ["Do not arm marc wait"]
-  }
+/** The supervised texts carry facts only: no bootstrap order, no wait, no deadline, no audit and no recommendations. */
+const FORBIDDEN_TERMS = [
+  "workspace_bootstrap",
+  "marc wait",
+  "deadline",
+  "workspace_audit",
+  "recommendations"
 ];
 
-for (const row of promptRows) {
-  test(`headless prompt: ${row.name}`, () => {
-    const prompt = claudeCodeAdapter.headlessPrompt({
-      ...promptBase,
-      cursor: row.cursor
-    });
-    for (const fragment of row.fragments) {
-      assert.ok(prompt.includes(fragment), `missing: ${fragment}`);
-    }
-  });
-}
+test("the new-session prompt names the profile, the thread and the mention", () => {
+  assert.equal(
+    claudeCodeAdapter.headlessPrompt(promptBase),
+    "You are the mARC profile reviewer, working in thread marc://$thread-x. architect mentioned you in marc://#msg_1."
+  );
+});
+
+test("the existing-session prompt is only the new message", () => {
+  assert.equal(
+    claudeCodeAdapter.headlessPrompt({ ...promptBase, session: "existing" }),
+    "New message from architect in thread marc://$thread-x: marc://#msg_1."
+  );
+});
 
 test("the continue prompt is the time-limit text, sent as written", () => {
   assert.equal(claudeCodeAdapter.continuePrompt(), CONTINUE);
+});
+
+test("no supervised prompt names a bootstrap, a wait, a deadline, an audit or the recommendations", () => {
+  const texts = [
+    claudeCodeAdapter.headlessPrompt(promptBase),
+    claudeCodeAdapter.headlessPrompt({ ...promptBase, session: "existing" }),
+    claudeCodeAdapter.continuePrompt()
+  ];
+  for (const text of texts) {
+    for (const term of FORBIDDEN_TERMS) {
+      assert.equal(text.includes(term), false, `${term} in: ${text}`);
+    }
+  }
 });

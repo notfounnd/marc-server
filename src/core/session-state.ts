@@ -2,8 +2,14 @@
  * Derives a slot's state from its binding and the live sources. The rules are
  * evaluated in order and the first match decides. Nothing here does I/O. The
  * types live in session-slots.ts, which re-exports these functions. This module
- * imports types only, so it creates no runtime cycle.
+ * imports types, and the Codex rules, which import types only, so it creates no
+ * runtime cycle.
  */
+import type { ClientName } from "./client-identity.js";
+import {
+  RESERVATION_TTL_MS,
+  deriveCodexSlotState
+} from "./session-state-codex.js";
 import type {
   BindingConflict,
   ClientProcess,
@@ -13,7 +19,7 @@ import type {
   SlotStateName
 } from "./session-slots.js";
 
-export const RESERVATION_TTL_MS = 45_000;
+export { RESERVATION_TTL_MS };
 
 type Outcome = { state: SlotStateName; reason: string };
 
@@ -116,6 +122,15 @@ const STATE_RULES: Rule[] = [
   { when: () => true, outcome: outcome("unknown", "no_proof") }
 ];
 
+/** Each client's rules: Claude Code is judged by the agents listing, Codex by its host and identified leases. */
+const DERIVE_BY_CLIENT: Record<
+  ClientName,
+  (binding: SessionBinding, sources: PresenceSources, now: number) => SlotState
+> = {
+  "claude-code": deriveClaudeSlotState,
+  codex: deriveCodexSlotState
+};
+
 export function deriveSlotState(
   binding: SessionBinding | undefined,
   sources: PresenceSources,
@@ -132,7 +147,14 @@ export function deriveSlotState(
       }
     };
   }
+  return DERIVE_BY_CLIENT[binding.client](binding, sources, now);
+}
 
+function deriveClaudeSlotState(
+  binding: SessionBinding,
+  sources: PresenceSources,
+  now: number
+): SlotState {
   const facts = buildFacts(binding, sources, now);
   const rule = STATE_RULES.find((candidate) => candidate.when(facts));
   const result = applyConflictOverlay(

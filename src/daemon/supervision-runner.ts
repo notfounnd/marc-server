@@ -4,6 +4,7 @@ import type { DeadlineNotice } from "../core/activation-turn-timeout.js";
 import type { SlotKey } from "../core/session-slots.js";
 import type { WorkspaceInfo } from "../core/types.js";
 import type { AdoptedRun } from "./supervision-adopted-run.js";
+import type { CodexResolverPort } from "./codex-resolver.js";
 import {
   createPermissionStore,
   type PermissionStore
@@ -62,6 +63,12 @@ export type SupervisionOptions = {
   turn: TurnPorts;
   /** The permission requests of the live turns, in memory. The daemon's runner and routes share it. */
   permissions: PermissionStore;
+  /** The finder of the Codex CLI each turn starts from. Absent uses the production resolver, which needs no setting. */
+  codexResolver?: CodexResolverPort;
+  /** The wait before a channel change's or a re-judge's pass. Absent uses the service's default; tests set it to zero. */
+  settleMs?: number;
+  /** The interval of the re-judge of a thread that holds a slot-dependent waiting card. Absent uses the service's default. */
+  rejudgeMs?: number;
 };
 
 export const DEFAULT_SUPERVISION_OPTIONS: SupervisionOptions = {

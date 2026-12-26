@@ -4,6 +4,9 @@ import path from "node:path";
 import test from "node:test";
 import { activeLocale, loadTranslations, t } from "../src/i18n/index.js";
 
+const I18N_IMPORT =
+  /\bi18next\b|react-i18next|from ["'][^"']*i18n|import ["'][^"']*i18n/;
+
 test("uses en_US as the default active locale", () => {
   assert.equal(activeLocale, "en_US");
 });
@@ -76,22 +79,13 @@ test("keeps i18n usage scoped to the web UI", () => {
     path.join("test", "ui-version.test.ts"),
     path.join("test", "ui-workspace-pause-catalog.test.ts")
   ];
-  const violations: string[] = [];
-
-  for (const file of walk(path.join(root, "src")).concat(
-    walk(path.join(root, "test"))
-  )) {
-    const relative = path.relative(root, file);
-    if (allowed.includes(relative)) continue;
-    const content = fs.readFileSync(file, "utf8");
-    if (
-      /\bi18next\b|react-i18next|from ["'][^"']*i18n|import ["'][^"']*i18n/.test(
-        content
-      )
-    ) {
-      violations.push(relative);
-    }
-  }
+  const violations = walk(path.join(root, "src"))
+    .concat(walk(path.join(root, "test")))
+    .map((file) => path.relative(root, file))
+    .filter((relative) => !allowed.includes(relative))
+    .filter((relative) =>
+      I18N_IMPORT.test(fs.readFileSync(path.join(root, relative), "utf8"))
+    );
 
   assert.deepEqual(violations, []);
 });
@@ -115,21 +109,13 @@ test("keeps backend, MCP, CLI, and workspace contract strings out of the UI cata
   assert.deepEqual(violations, []);
 });
 
+/** Every .ts and .tsx file under a root that must exist; the test fails loudly if it does not. */
 function walk(root: string): string[] {
-  if (!fs.existsSync(root)) return [];
-
-  const files: string[] = [];
-  for (const entry of fs.readdirSync(root, { withFileTypes: true })) {
-    const fullPath = path.join(root, entry.name);
-    if (entry.isDirectory()) {
-      files.push(...walk(fullPath));
-      continue;
-    }
-    if (/\.(ts|tsx)$/.test(entry.name)) {
-      files.push(fullPath);
-    }
-  }
-  return files;
+  assert.ok(fs.existsSync(root), `${root} must exist`);
+  return fs
+    .readdirSync(root, { recursive: true, withFileTypes: true })
+    .filter((entry) => entry.isFile() && /\.(ts|tsx)$/.test(entry.name))
+    .map((entry) => path.join(entry.parentPath, entry.name));
 }
 
 function literalTranslationKeys(source: string): string[] {

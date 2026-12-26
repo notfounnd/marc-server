@@ -2,11 +2,7 @@ import type {
   SupervisionRecord,
   SupervisionTurn
 } from "../core/activation-supervision-types.js";
-import {
-  pruneSupervision,
-  transitionRecord,
-  upsertRecord
-} from "../core/activation-supervision-records.js";
+import { transitionRecord } from "../core/activation-supervision-records.js";
 import { MINUTE_MS } from "../core/activation-turn-timeout.js";
 import type { ProcessTableRead } from "../core/process-table.js";
 import {
@@ -17,7 +13,6 @@ import {
 import {
   slotKey,
   type AgentsSource,
-  type SessionBinding,
   type SlotKey
 } from "../core/session-slots.js";
 import type { WorkspaceInfo } from "../core/types.js";
@@ -25,17 +20,26 @@ import type { ActivationServices } from "./activation-views.js";
 import type { AdoptedRun } from "./supervision-adopted-run.js";
 import type { SessionServices } from "./session-views.js";
 import { inGraceAt, slotOf } from "./supervision-facts.js";
-import { supervisionOf } from "./supervision-pass.js";
 import type {
   SupervisionOptions,
   SupervisionRunner
 } from "./supervision-runner.js";
 import { withProcess } from "./supervision-turn-finish.js";
-import { isoOf } from "./supervision-turn-helpers.js";
+import {
+  endedRun,
+  endRestartedCodex,
+  endStartingCodex,
+  withCard,
+  type EndInput
+} from "./supervision-restart.js";
+import {
+  endedUncertainHosted,
+  isUncertainHosted
+} from "./supervision-hosted-reconcile.js";
+import { isoOf, knownStartOf, sinceOf } from "./supervision-turn-helpers.js";
 import {
   authorizedMinutesOf,
   ownerTokenOf,
-  releasedFile,
   type TurnScope
 } from "./supervision-turn-steps.js";
 import type { ThreadFile } from "./thread-store.js";
@@ -104,6 +108,13 @@ async function decideRunning(
   if (ownerTokenOf(binding, turn) === undefined) {
     return crashed(context, file, card);
   }
+  if (binding?.client === "codex") {
+    const next = endRestartedCodex({
+      ...endOf(context, file, card),
+      table: context.table
+    });
+    return Promise.resolve(stepOf(next));
+  }
   const known = knownStartOf(turn, binding);
   const view = judgeProcessView({
     pid: turn.pid,
@@ -129,9 +140,20 @@ async function decideStarting(
   file: ThreadFile,
   card: OpenCard
 ): Promise<CardStep> {
+  if (isUncertainHosted(context.deps.runner, card)) {
+    return Promise.resolve(stepOf(endedUncertainHosted(file, card)));
+  }
   const binding = file.slots[slotKey(slotOfCard(context, card))];
   if (binding === undefined || ownerTokenOf(binding, card.turn) === undefined) {
     return crashed(context, file, card);
+  }
+  if (binding.client === "codex") {
+    const next = endStartingCodex({
+      ...endOf(context, file, card),
+      table: context.table,
+      binding
+    });
+    return Promise.resolve(stepOf(next));
   }
   const lookup = lookupBySession(context.agents, binding.nativeSessionId);
   if (lookup.status === "found") {
@@ -272,52 +294,23 @@ function crashed(
   file: ThreadFile,
   card: OpenCard
 ): Promise<CardStep> {
-  const failed = transitionRecord(card, "failed", { reason: "crashed" });
-  if (failed === undefined) return Promise.resolve({ undecided: true });
-  const key = slotKey(slotOfCard(context, card));
-  const released = releasedFile({
-    file,
-    slot: key,
-    binding: file.slots[key],
-    turn: card.turn,
-    endedAt: context.deps.options.now(),
-    lastCostUsd: undefined
-  });
-  return Promise.resolve({ file: withCard(released, failed) });
+  return Promise.resolve(
+    stepOf(endedRun(endOf(context, file, card), "crashed"))
+  );
 }
 
-function withCard(file: ThreadFile, record: SupervisionRecord): ThreadFile {
-  const state = supervisionOf(file);
+function endOf(context: Context, file: ThreadFile, card: OpenCard): EndInput {
   return {
-    ...file,
-    supervision: pruneSupervision({
-      records: upsertRecord(state.records, record),
-      floors: state.floors
-    })
+    file,
+    card,
+    slot: slotOfCard(context, card),
+    endedAt: context.deps.options.now()
   };
 }
 
-/** The start instant the card recorded, or else the one the binding recorded for the same pid. */
-function knownStartOf(
-  turn: SupervisionTurn,
-  binding: SessionBinding | undefined
-): number | undefined {
-  if (turn.startedAt !== undefined) return Date.parse(turn.startedAt);
-  if (binding?.owner.clientPid !== turn.pid) return undefined;
-  return binding?.owner.clientStartedAt;
-}
-
-/**
- * The instant the presence grace of the process counts from: its start when one is known, else the instant
- * the card went running. Undefined only for a card that recorded neither.
- */
-function sinceOf(
-  turn: SupervisionTurn,
-  known: number | undefined
-): number | undefined {
-  if (known !== undefined) return known;
-  if (turn.runningAt === undefined) return undefined;
-  return Date.parse(turn.runningAt);
+function stepOf(file: ThreadFile | undefined): CardStep {
+  if (file === undefined) return { undecided: true };
+  return { file };
 }
 
 /** The deadline the card recorded. A card without one is due at once, so the grace kill is never skipped. */

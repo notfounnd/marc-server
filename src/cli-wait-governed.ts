@@ -23,12 +23,16 @@ export type GovernedConfig = {
   threadId: string;
   mention: string;
   holder: string | undefined;
+  /** A delegated wait's id. It replaces the holder: the daemon names the holder from the delegation. */
+  waitId?: string;
   runId: string;
   /** The waiter's own pid, sent with each reservation. Defaults to this process, which is the waiter. */
   pid?: number;
   dataDir: string | undefined;
   daemonUrl: string | undefined;
   env: NodeJS.ProcessEnv;
+  /** The transport of every daemon call. Absent means the global fetch; tests inject their own. */
+  fetcher?: typeof fetch;
 };
 
 type Connected = { access?: DaemonAccess };
@@ -42,8 +46,27 @@ type ReplyBody = {
 
 type Sent = { ok: true; body: unknown } | PortFailure;
 
-const RESERVATION_TIMEOUT_MS = 5_000;
+/** The HTTP status of the last answer of a probe, so a probe failure can tell a 5xx from a 4xx. */
+type Seen = { status?: number };
+
+/** One daemon request takes at most this long. A longer request is a transient failure. */
+const DAEMON_REQUEST_TIMEOUT_MS = 5_000;
 const DECISIONS: readonly string[] = ["granted", "held", "refused"];
+
+/**
+ * Which probe failures are transient, keyed by the reason the discovery reports. A daemon that answers
+ * with a 5xx is transient, and a 4xx is not. A refused token is final. A missing token, and a state file
+ * that cannot be read, are what a restarting daemon shows while it rewrites its state file, so they are
+ * transient too, and a transient failure before the first answer is retried within the daemon window as well.
+ * A reason that is not listed is final, which keeps today's behavior.
+ */
+const PROBE_TRANSIENCE: Partial<Record<string, (seen: Seen) => boolean>> = {
+  daemon_unreachable: () => true,
+  daemon_error: (seen) => (seen.status ?? 0) >= 500,
+  daemon_state_unreadable: () => true,
+  token_missing: () => true,
+  token_rejected: () => false
+};
 
 /** The daemon port of a governed wait. Every failure is a value, so the loop never throws on it. */
 export function createGovernedPort(config: GovernedConfig): ReservationPort {
@@ -54,12 +77,19 @@ export function createGovernedPort(config: GovernedConfig): ReservationPort {
   };
 }
 
-/** Probes the daemon on every governed tick, so a daemon that goes away ends the wait at once. */
+/**
+ * Probes the daemon on every governed tick. The access of this tick is the only one a reservation may use:
+ * the probe clears it first, so a failed probe leaves none, and a restarted daemon's new token is read here.
+ */
 async function probe(
   config: GovernedConfig,
   connected: Connected
 ): Promise<PortCheck> {
-  if (config.holder === undefined) return failure("error", "session_required");
+  connected.access = undefined;
+  if (authorityOf(config) === undefined) {
+    return failure("error", "session_required");
+  }
+  const seen: Seen = {};
   const captured: Connected = {};
   try {
     await connectDaemon(
@@ -72,62 +102,85 @@ async function probe(
       productionDaemonFiles,
       (access) => {
         captured.access = access;
-        return createDaemonClient(access);
+        return createDaemonClient(
+          access,
+          timedFetcher(fetcherOf(config), seen)
+        );
       }
     );
   } catch (error) {
-    return failure("daemon_unavailable", reasonOf(error));
+    return probeFailure(error, seen);
   }
   connected.access = captured.access;
   return { ok: true };
 }
 
+function probeFailure(error: unknown, seen: Seen): PortFailure {
+  const reason = reasonOf(error);
+  const transient = PROBE_TRANSIENCE[reason]?.(seen) === true;
+  return failure("daemon_unavailable", reason, transient);
+}
+
+/**
+ * Reserves the mentions of this tick with the access of this tick's probe. The loop never reserves without
+ * a successful check in the same tick, so a missing access only means that no probe has answered yet: the
+ * failure is transient and the next tick probes again.
+ */
 async function reserveAll(
   config: GovernedConfig,
   connected: Connected,
   messageIds: readonly string[]
 ): Promise<PortReplies> {
-  const holder = config.holder;
-  if (holder === undefined) return failure("error", "session_required");
-  const access = connected.access ?? (await reconnect(config, connected));
-  if (access === undefined)
-    return failure("daemon_unavailable", "daemon_unreachable");
+  const authority = authorityOf(config);
+  if (authority === undefined) return failure("error", "session_required");
+  const access = connected.access;
+  if (access === undefined) {
+    return failure("daemon_unavailable", "daemon_not_probed", true);
+  }
   const replies: ReservationReply[] = [];
   for (const messageId of messageIds) {
-    const reply = await reserveOne(config, access, holder, messageId);
+    const reply = await reserveOne(config, access, authority, messageId);
     if (!reply.ok) return reply;
     replies.push(reply.value);
   }
   return { ok: true, replies };
 }
 
-async function reconnect(
-  config: GovernedConfig,
-  connected: Connected
-): Promise<DaemonAccess | undefined> {
-  const gate = await probe(config, connected);
-  if (!gate.ok) return undefined;
-  return connected.access;
-}
-
 type ReplyResult = { ok: true; value: ReservationReply } | PortFailure;
+
+/**
+ * The authority a reservation carries: the wait id of a delegated wait, or else the session of a manual
+ * governed wait. The wait id is sent to the daemon only; it is never printed.
+ */
+function authorityOf(
+  config: GovernedConfig
+): Record<string, string> | undefined {
+  if (config.waitId !== undefined) return { waitId: config.waitId };
+  if (config.holder !== undefined) return { holder: config.holder };
+  return undefined;
+}
 
 async function reserveOne(
   config: GovernedConfig,
   access: DaemonAccess,
-  holder: string,
+  authority: Record<string, string>,
   messageId: string
 ): Promise<ReplyResult> {
-  const sent = await send(access, reservationsPath(config), {
-    messageId,
-    recipient: config.mention,
-    holder,
-    runId: config.runId,
-    pid: config.pid ?? process.pid
-  });
+  const sent = await send(
+    timedFetcher(fetcherOf(config), {}),
+    access,
+    reservationsPath(config),
+    {
+      messageId,
+      recipient: config.mention,
+      runId: config.runId,
+      pid: config.pid ?? process.pid,
+      ...authority
+    }
+  );
   if (!sent.ok) return sent;
   if (!isReplyBody(sent.body)) {
-    return failure("daemon_unavailable", "reservation_reply_invalid");
+    return failure("daemon_unavailable", "reservation_reply_invalid", true);
   }
   return {
     ok: true,
@@ -142,21 +195,33 @@ async function reserveOne(
   };
 }
 
+/**
+ * One reservation request. A 5xx, a timeout, a dropped connection and an unreadable body are transient. A
+ * 401, a 403, a 400, a 404 and any other 4xx are final: the daemon answered, so repeating the same request
+ * would get the same answer, and a wait that retried them would only delay the exit and hide the fault.
+ */
 async function send(
+  fetcher: typeof fetch,
   access: DaemonAccess,
   pathname: string,
   body: unknown
 ): Promise<Sent> {
   try {
-    const response = await fetch(new URL(pathname, access.baseUrl), {
+    const response = await fetcher(new URL(pathname, access.baseUrl), {
       method: "POST",
       headers: {
         authorization: `Bearer ${access.token}`,
         "content-type": "application/json"
       },
-      body: JSON.stringify(body),
-      signal: AbortSignal.timeout(RESERVATION_TIMEOUT_MS)
+      body: JSON.stringify(body)
     });
+    if (response.status >= 500) {
+      return failure(
+        "daemon_unavailable",
+        `reservation_http_${response.status}`,
+        true
+      );
+    }
     if (response.status !== 200) {
       return failure(
         "daemon_unavailable",
@@ -165,8 +230,24 @@ async function send(
     }
     return { ok: true, body: await response.json() };
   } catch {
-    return failure("daemon_unavailable", "daemon_request_failed");
+    return failure("daemon_unavailable", "daemon_request_failed", true);
   }
+}
+
+/** The transport with the request timeout. It also keeps the status of the last answer in `seen`. */
+function timedFetcher(fetcher: typeof fetch, seen: Seen): typeof fetch {
+  return async (input, init) => {
+    const response = await fetcher(input, {
+      ...init,
+      signal: AbortSignal.timeout(DAEMON_REQUEST_TIMEOUT_MS)
+    });
+    seen.status = response.status;
+    return response;
+  };
+}
+
+function fetcherOf(config: GovernedConfig): typeof fetch {
+  return config.fetcher ?? fetch;
 }
 
 function reservationsPath(config: GovernedConfig): string {
@@ -204,6 +285,11 @@ function reasonOf(error: unknown): string {
   return "daemon_unavailable";
 }
 
-function failure(status: PortFailure["status"], reason: string): PortFailure {
-  return { ok: false, status, reason };
+function failure(
+  status: PortFailure["status"],
+  reason: string,
+  transient = false
+): PortFailure {
+  if (!transient) return { ok: false, status, reason };
+  return { ok: false, status, reason, transient: true };
 }

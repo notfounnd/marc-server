@@ -6,5 +6,8 @@
   },
   "listening": {
     "defaultOn": true
+  },
+  "codex": {
+    "copyMode": "remote"
   }
 }

@@ -206,9 +206,9 @@ test("an F3a stage needs the explicit mapping to planning, and its counters stay
     assert.deepEqual(mapped, { decision: "authorized" });
     const file = await h.threads.read(SCOPE);
     assert.equal(file.status, "ready");
-    if (file.status !== "ready") return;
-    assert.equal(file.file.activation?.currentStage, "planning");
-    assert.deepEqual(file.file.activation?.legacyStages, {
+    const ready = file as Extract<typeof file, { status: "ready" }>;
+    assert.equal(ready.file.activation?.currentStage, "planning");
+    assert.deepEqual(ready.file.activation?.legacyStages, {
       proposta: { passesUsed: 2, attempts: 1 }
     });
   });
@@ -281,10 +281,11 @@ async function stagedInput(h: StateHarness) {
 /** The number of human grants recorded for one fixed stage of the thread. */
 async function grantCountIn(h: StateHarness, stage: string): Promise<number> {
   const view = await h.threads.read(SCOPE);
-  if (view.status !== "ready") return -1;
-  const entry = view.file.activation?.stages[stage];
-  if (entry === undefined || !("extensions" in entry)) return -1;
-  return entry.extensions.length;
+  const ready = view as Extract<typeof view, { status: "ready" }>;
+  const entry = ready.file.activation?.stages[stage] as
+    | { extensions?: unknown[] }
+    | undefined;
+  return (entry?.extensions ?? []).length;
 }
 
 /** Records a settings authorization the way the daemon does after the file is written. */

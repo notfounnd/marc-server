@@ -88,6 +88,32 @@ export function expireDue(
   return transitionRecord(record, "expired") ?? record;
 }
 
+/** True when a card is expirable and its deadline has passed at the instant, so a judgment or a start expires it first. */
+export function isDue(record: SupervisionRecord, now: string): boolean {
+  return expireDue(record, now) !== record;
+}
+
+/**
+ * Expires the cards whose deadline has passed. Only waiting, awaiting and failed cards can expire, so a running turn is
+ * never cut by the clock. An expired card moves its recipient's floor, so it is never recreated, and the pruning keeps
+ * the records bounded.
+ */
+export function expireState(
+  state: SupervisionState,
+  now: string
+): SupervisionState {
+  const records = state.records.map((record) => expireDue(record, now));
+  const changed = records.filter(
+    (record, index) => record !== state.records[index]
+  );
+  if (changed.length === 0) return state;
+  const floors = changed.reduce(
+    (current, record) => advanceFloor(current, record),
+    state.floors
+  );
+  return pruneSupervision({ records, floors });
+}
+
 export function isPending(status: SupervisionStatus): boolean {
   return status === "waiting" || status === "awaiting_confirmation";
 }

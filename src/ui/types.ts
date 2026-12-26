@@ -1,4 +1,7 @@
-import type { ActivationSupervisionCard } from "./activation-supervision-view.js";
+import type {
+  ActivationHostPermissionView,
+  ActivationSupervisionCard
+} from "./activation-supervision-view.js";
 
 export type Workspace = {
   id: string;
@@ -220,10 +223,12 @@ export type ThreadSessionSlot = {
   profileHasMessages: boolean;
   /** Absent for a client that is not supported, so no open path starts that session. */
   openCommand?: SessionCommand;
-  /** The native Claude command the Copy button copies. Only an ended or an unbound slot has one. */
+  /** The native command the Copy button copies: Claude's for an ended or unbound slot, Codex's for an ended one. */
   copyCommand?: { text: string };
-  /** Why Copy is disabled by the client rather than the state. Only unsupported_client today. */
-  copyBlockedReason?: "unsupported_client";
+  /** Why Copy is disabled by the client rather than the state: an unknown client, or a Codex id not named yet. */
+  copyBlockedReason?: "unsupported_client" | "native_session_pending";
+  /** The Codex remote Copy: the `marc codex-open` line that the click copies, built by the daemon. */
+  copyRemote?: SessionCommand;
 };
 
 export type ThreadSessionWarning =
@@ -315,9 +320,12 @@ export type ThreadActivationView = {
   supervision?: ActivationSupervisionCard[];
   /** The architects whose approval is valid under the policy in force. A save clears them. */
   approvedAgents?: string[];
+  /** The open host requests of the thread: one per Codex session request the panel decides. */
+  hostPermissions?: ActivationHostPermissionView[];
 };
 
 export type {
+  ActivationHostPermissionView,
   ActivationPermissionView,
   ActivationSupervisionCard,
   ActivationSupervisionStatus

@@ -4,7 +4,8 @@ import path from "node:path";
 import test from "node:test";
 import {
   threadWriteResource,
-  withWorkspaceWriteLock
+  withWorkspaceWriteLock,
+  writeLockEvents
 } from "../src/core/write-coordination.js";
 import {
   registered,
@@ -12,6 +13,8 @@ import {
   startDaemon,
   workspaceWithThread
 } from "./daemon-session-http-fixtures.js";
+import { removeWorkspace } from "./daemon-session-http-fixtures.js";
+import { waitUntil } from "./wait-until.js";
 
 const POLICY_BODY = { enabled: true, attemptCap: 2, pendingTtlMinutes: 1440 };
 
@@ -21,10 +24,6 @@ function gate(): { promise: Promise<void>; open: () => void } {
     open = () => resolve();
   });
   return { promise, open };
-}
-
-function pause(ms: number): Promise<void> {
-  return new Promise((resolve) => setTimeout(resolve, ms));
 }
 
 async function exists(filePath: string): Promise<boolean> {
@@ -38,7 +37,7 @@ test("a save that loses the race to the summary is refused by the write, and lea
   const daemon = await startDaemon();
   t.after(() => daemon.close());
   const ws = await workspaceWithThread();
-  t.after(() => fs.rm(ws.root, { recursive: true, force: true }));
+  t.after(() => removeWorkspace(ws.root));
   await registered(daemon, ws.info);
   const base = `/api/workspaces/${ws.info.id}/threads/${ws.threadId}/activation`;
   const threadFolder = path.join(ws.root, ".marc", "threads", ws.threadId);
@@ -56,8 +55,16 @@ test("a save that loses the race to the summary is refused by the write, and lea
     }
   );
   await held.promise;
+  const seen: string[] = [];
+  const onContended = (resource: string): void => {
+    seen.push(resource);
+  };
+  writeLockEvents.on("contended", onContended);
+  t.after(() => {
+    writeLockEvents.off("contended", onContended);
+  });
   const pending = send(daemon.baseUrl, "PUT", `${base}/policy`, POLICY_BODY);
-  await pause(150);
+  await waitUntil(() => seen.includes(threadWriteResource(ws.threadId)));
   await fs.writeFile(summaryFile, "# Closed\n\nDone.\n");
   release.open();
   await lock;

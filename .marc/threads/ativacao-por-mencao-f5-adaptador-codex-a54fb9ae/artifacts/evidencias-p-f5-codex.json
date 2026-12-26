@@ -1,0 +1,505 @@
+{
+  "version": "0.167.2",
+  "node": "26.13.0",
+  "native": [
+    {
+      "mode": "approval-command",
+      "pid": 33188,
+      "id": "01a1db98-4a97-7a30-b0e5-30d6fbcd6b29",
+      "at": "2026-11-14T19:45:53.081Z",
+      "end": "2026-11-14T19:46:02.110Z",
+      "status": "completed",
+      "requests": [
+        {
+          "at": "2026-11-14T19:45:59.545Z",
+          "id": 0,
+          "method": "item/commandExecution/requestApproval",
+          "threadId": "01a1db98-4a97-7a30-b0e5-30d6fbcd6b29",
+          "turnId": "01a1db98-4ae5-75d3-a772-36175bbfe1d6",
+          "respondedAt": "2026-11-14T19:45:59.551Z",
+          "result": {
+            "decision": "decline"
+          }
+        }
+      ],
+      "usage": {
+        "totalTokens": 31889,
+        "inputTokens": 31781,
+        "cachedInputTokens": 23936,
+        "cacheWriteInputTokens": 0,
+        "outputTokens": 108,
+        "reasoningOutputTokens": 31
+      },
+      "errors": []
+    },
+    {
+      "mode": "approval-file",
+      "pid": 16844,
+      "id": "01a1db98-6dff-7830-b70d-4776ecd06b37",
+      "at": "2026-11-14T19:46:02.175Z",
+      "end": "2026-11-14T19:46:11.823Z",
+      "status": "completed",
+      "requests": [
+        {
+          "at": "2026-11-14T19:46:10.303Z",
+          "id": 0,
+          "method": "item/fileChange/requestApproval",
+          "threadId": "01a1db98-6dff-7830-b70d-4776ecd06b37",
+          "turnId": "01a1db98-6e64-79b3-9bc6-810b34eeee08",
+          "respondedAt": "2026-11-14T19:46:10.312Z",
+          "result": {
+            "decision": "decline"
+          }
+        }
+      ],
+      "usage": {
+        "totalTokens": 32140,
+        "inputTokens": 31917,
+        "cachedInputTokens": 15616,
+        "cacheWriteInputTokens": 0,
+        "outputTokens": 223,
+        "reasoningOutputTokens": 144
+      },
+      "errors": []
+    },
+    {
+      "mode": "approval-timeout",
+      "pid": 36616,
+      "id": "01a1db98-1a0b-7383-9bcf-7753f49b891e",
+      "at": "2026-11-14T19:45:40.599Z",
+      "end": "2026-11-14T19:45:52.875Z",
+      "status": "completed",
+      "requests": [
+        {
+          "at": "2026-11-14T19:45:47.956Z",
+          "id": 0,
+          "method": "mcpServer/elicitation/request",
+          "threadId": "01a1db98-1a0b-7383-9bcf-7753f49b891e",
+          "turnId": "01a1db98-1a6c-7981-8466-c0f1b88f96e4",
+          "respondedAt": "2026-11-14T19:45:50.961Z",
+          "result": {
+            "action": "decline",
+            "content": null
+          }
+        }
+      ],
+      "usage": {
+        "totalTokens": 32069,
+        "inputTokens": 31849,
+        "cachedInputTokens": 15616,
+        "cacheWriteInputTokens": 0,
+        "outputTokens": 220,
+        "reasoningOutputTokens": 175
+      },
+      "errors": []
+    },
+    {
+      "mode": "identity",
+      "pid": 30888,
+      "id": "01a1db96-2497-7a60-93c0-41f7b700bb06",
+      "at": "2026-11-14T19:43:32.169Z",
+      "end": "2026-11-14T19:43:42.916Z",
+      "status": "completed",
+      "requests": [],
+      "usage": {
+        "totalTokens": 32166,
+        "inputTokens": 31944,
+        "cachedInputTokens": 8320,
+        "cacheWriteInputTokens": 0,
+        "outputTokens": 222,
+        "reasoningOutputTokens": 134
+      },
+      "errors": []
+    },
+    {
+      "mode": "interrupt",
+      "pid": 12932,
+      "id": "01a1db9c-2211-7460-abe5-030e4da5da7f",
+      "at": "2026-11-14T19:50:04.906Z",
+      "end": "2026-11-14T19:50:16.126Z",
+      "status": "interrupted",
+      "requests": [],
+      "errors": []
+    },
+    {
+      "mode": "list",
+      "pid": 35164,
+      "at": "2026-11-14T19:41:29.518Z",
+      "end": "2026-11-14T19:41:29.987Z",
+      "requests": [],
+      "errors": []
+    },
+    {
+      "mode": "mcp-accept",
+      "pid": 4560,
+      "id": "01a1db97-ef96-75b0-b0f4-c37202718dae",
+      "at": "2026-11-14T19:45:29.648Z",
+      "end": "2026-11-14T19:45:40.515Z",
+      "status": "completed",
+      "requests": [
+        {
+          "at": "2026-11-14T19:45:39.051Z",
+          "id": 0,
+          "method": "mcpServer/elicitation/request",
+          "threadId": "01a1db97-ef96-75b0-b0f4-c37202718dae",
+          "turnId": "01a1db97-eff2-76e1-a75b-e8205e19edae",
+          "respondedAt": "2026-11-14T19:45:39.063Z",
+          "result": {
+            "action": "accept",
+            "content": {
+              "approved": true
+            }
+          }
+        }
+      ],
+      "usage": {
+        "totalTokens": 48322,
+        "inputTokens": 48077,
+        "cachedInputTokens": 15616,
+        "cacheWriteInputTokens": 0,
+        "outputTokens": 245,
+        "reasoningOutputTokens": 133
+      },
+      "errors": []
+    },
+    {
+      "mode": "model-error",
+      "pid": 19304,
+      "id": "01a1dba5-e94c-7052-af5b-3a4642e80c5d",
+      "at": "2026-11-14T20:00:45.601Z",
+      "end": "2026-11-14T20:00:49.189Z",
+      "status": "failed",
+      "requests": [],
+      "errors": [
+        {
+          "message": "The 'f5-nonexistent-model' model is not supported when using Codex with a ChatGPT account.",
+          "codexErrorInfo": "modelNotFound",
+          "additionalDetails": null,
+          "misalignment": null
+        }
+      ]
+    },
+    {
+      "mode": "mutation",
+      "pid": 21152,
+      "id": "01a1dba5-baf0-7a23-8161-fea17a59a45b",
+      "at": "2026-11-14T20:00:33.647Z",
+      "end": "2026-11-14T20:00:45.527Z",
+      "status": "completed",
+      "requests": [
+        {
+          "at": "2026-11-14T20:00:43.170Z",
+          "id": 0,
+          "method": "mcpServer/elicitation/request",
+          "threadId": "01a1dba5-baf0-7a23-8161-fea17a59a45b",
+          "turnId": "01a1dba5-be5a-7130-a7f8-f86914d2f9bb",
+          "respondedAt": "2026-11-14T20:00:43.175Z",
+          "result": {
+            "action": "decline",
+            "content": null
+          }
+        }
+      ],
+      "usage": {
+        "totalTokens": 33404,
+        "inputTokens": 33151,
+        "cachedInputTokens": 24576,
+        "cacheWriteInputTokens": 0,
+        "outputTokens": 253,
+        "reasoningOutputTokens": 162
+      },
+      "errors": []
+    },
+    {
+      "mode": "resume",
+      "pid": 17720,
+      "id": "01a1db94-d645-7bf0-b131-8225f08deb01",
+      "at": "2026-11-14T20:01:24.845Z",
+      "end": "2026-11-14T20:01:31.386Z",
+      "status": "completed",
+      "requests": [],
+      "usage": {
+        "totalTokens": 78034,
+        "inputTokens": 77904,
+        "cachedInputTokens": 50304,
+        "cacheWriteInputTokens": 0,
+        "outputTokens": 130,
+        "reasoningOutputTokens": 91
+      },
+      "errors": []
+    },
+    {
+      "mode": "seed",
+      "pid": 27712,
+      "id": "01a1db94-d645-7bf0-b131-8225f08deb01",
+      "at": "2026-11-14T19:42:06.598Z",
+      "end": "2026-11-14T19:42:13.064Z",
+      "status": "completed",
+      "requests": [],
+      "usage": {
+        "totalTokens": 15854,
+        "inputTokens": 15788,
+        "cachedInputTokens": 7296,
+        "cacheWriteInputTokens": 0,
+        "outputTokens": 66,
+        "reasoningOutputTokens": 53
+      },
+      "errors": []
+    }
+  ],
+  "sessions": [
+    {
+      "id": "01a1db91-eb2f-75e2-99a8-c82d798b3192",
+      "model": "gpt-6-luna",
+      "effort": "high",
+      "usage": {
+        "input_tokens": 972686,
+        "cached_input_tokens": 915456,
+        "cache_write_input_tokens": 0,
+        "output_tokens": 4848,
+        "reasoning_output_tokens": 1820,
+        "total_tokens": 977534
+      }
+    },
+    {
+      "id": "01a1db9b-580c-7182-ba5a-a2064cd27051",
+      "model": "gpt-6-luna",
+      "effort": "high",
+      "usage": {
+        "input_tokens": 698832,
+        "cached_input_tokens": 665856,
+        "cache_write_input_tokens": 0,
+        "output_tokens": 3342,
+        "reasoning_output_tokens": 1587,
+        "total_tokens": 702174
+      }
+    },
+    {
+      "id": "01a1db9b-b7fb-7340-91d0-d647018486b8",
+      "model": "gpt-6-luna",
+      "effort": "medium",
+      "usage": {
+        "input_tokens": 176959,
+        "cached_input_tokens": 152704,
+        "cache_write_input_tokens": 0,
+        "output_tokens": 981,
+        "reasoning_output_tokens": 167,
+        "total_tokens": 177940
+      }
+    },
+    {
+      "id": "01a1dbb0-f5e4-7b20-ade7-e011d24b343a",
+      "model": "gpt-6-luna",
+      "effort": "medium",
+      "usage": {
+        "input_tokens": 483602,
+        "cached_input_tokens": 475264,
+        "cache_write_input_tokens": 0,
+        "output_tokens": 1320,
+        "reasoning_output_tokens": 168,
+        "total_tokens": 484922
+      }
+    },
+    {
+      "id": "01a1db94-d645-7bf0-b131-8225f08deb01",
+      "model": "gpt-6-luna",
+      "effort": "high",
+      "usage": {
+        "input_tokens": 77904,
+        "cached_input_tokens": 50304,
+        "cache_write_input_tokens": 0,
+        "output_tokens": 130,
+        "reasoning_output_tokens": 91,
+        "total_tokens": 78034
+      }
+    }
+  ],
+  "timeline": [
+    {
+      "at": "2026-11-14T19:49:39.065Z",
+      "text": "F5_NATIVE_IDLE_ARMED"
+    },
+    {
+      "at": "2026-11-14T19:53:37.948Z",
+      "text": "F5_NATIVE_IDLE_ARMED2"
+    },
+    {
+      "at": "2026-11-14T19:55:51.599Z",
+      "text": "F5_QUEUE_IDLE_HANDLED"
+    },
+    {
+      "at": "2026-11-14T19:57:29.993Z",
+      "text": "F5_BUSY_END"
+    },
+    {
+      "at": "2026-11-14T19:57:32.311Z",
+      "text": "F5_QUEUE_BUSY_HANDLED"
+    },
+    {
+      "at": "2026-11-14T20:04:34.641Z",
+      "text": "F5_QUEUE_OPEN_HANDLED"
+    },
+    {
+      "at": "2026-11-14T20:07:01.449Z",
+      "text": "F5_QUEUE_OPEN_HANDLED"
+    },
+    {
+      "at": "2026-11-14T20:12:51.253Z",
+      "text": "F5_FLAG_ARMED"
+    },
+    {
+      "at": "2026-11-14T20:16:28.781Z",
+      "text": "F5_FLAG_ARMED2"
+    },
+    {
+      "at": "2026-11-14T20:17:01.638Z",
+      "text": "F5_FLAG_WAKE msg_c2dd90fd22684718bd"
+    },
+    {
+      "at": "2026-11-14T20:17:03.105Z",
+      "text": "F5_FLAG_WAKE msg_c2dd90fd22684718bd"
+    },
+    {
+      "at": "2026-11-14T20:19:13.282Z",
+      "text": "F5_BUSY_FLAG_NOTICE msg_6a983ec0759540a681"
+    },
+    {
+      "at": "2026-11-14T20:19:41.641Z",
+      "text": "F5_BUSY_FLAG_DONE"
+    },
+    {
+      "at": "2026-11-14T20:22:21.737Z",
+      "text": "F5_STEP1 F5_BUSY_FLAG_NOTICE msg_25251572dd834583a7"
+    },
+    {
+      "at": "2026-11-14T20:22:46.605Z",
+      "text": "F5_BUSY_FLAG_DONE2"
+    }
+  ],
+  "relay": [
+    {
+      "mode": "idle",
+      "armed": "2026-11-14T19:55:43.660Z",
+      "mention": [
+        "msg_e4e95dd201574399ab"
+      ],
+      "detected": "2026-11-14T19:55:47.862Z",
+      "queued": "2026-11-14T19:55:48.151Z",
+      "exit": 0,
+      "warning": "Warning: message was queued, but could not resume thread 01a1db9b-580c-7182-ba5a-a2064cd27051: thread/resume failed: thread 01a1db9b-580c-7182-ba5a-a2064cd27051 already has an active writer (code -32600)\n",
+      "remote": false,
+      "resumeRequested": true
+    },
+    {
+      "mode": "busy",
+      "armed": "2026-11-14T19:57:08.362Z",
+      "mention": [
+        "msg_b2f30da63cde468eb0"
+      ],
+      "detected": "2026-11-14T19:57:12.583Z",
+      "queued": "2026-11-14T19:57:12.896Z",
+      "exit": 0,
+      "warning": "Warning: message was queued, but could not resume thread 01a1db9b-580c-7182-ba5a-a2064cd27051: thread/resume failed: thread 01a1db9b-580c-7182-ba5a-a2064cd27051 already has an active writer (code -32600)\n",
+      "remote": false,
+      "resumeRequested": true
+    },
+    {
+      "mode": "open",
+      "armed": "2026-11-14T20:06:53.444Z",
+      "mention": [
+        "msg_ae7e9f6179684d0892"
+      ],
+      "detected": "2026-11-14T20:06:57.609Z",
+      "queued": "2026-11-14T20:06:57.812Z",
+      "exit": 0,
+      "warning": "",
+      "remote": false,
+      "resumeRequested": false
+    }
+  ],
+  "mcp": [
+    {
+      "at": "2026-11-14T19:43:40.120Z",
+      "pid": 21620,
+      "ppid": 30888,
+      "tool": "f5_identity",
+      "metaKeys": [
+        "callId",
+        "x-codex-turn-metadata",
+        "threadId",
+        "sessionId",
+        "windowId",
+        "itemId",
+        "progressToken"
+      ],
+      "threadId": "01a1db96-2497-7a60-93c0-41f7b700bb06"
+    },
+    {
+      "at": "2026-11-14T19:45:39.033Z",
+      "pid": 13004,
+      "ppid": 4560,
+      "tool": "f5_elicit",
+      "metaKeys": [
+        "callId",
+        "x-codex-turn-metadata",
+        "threadId",
+        "sessionId",
+        "windowId",
+        "itemId",
+        "progressToken"
+      ],
+      "threadId": "01a1db97-ef96-75b0-b0f4-c37202718dae"
+    },
+    {
+      "at": "2026-11-14T19:45:47.953Z",
+      "pid": 11776,
+      "ppid": 36616,
+      "tool": "f5_elicit",
+      "metaKeys": [
+        "callId",
+        "x-codex-turn-metadata",
+        "threadId",
+        "sessionId",
+        "windowId",
+        "itemId",
+        "progressToken"
+      ],
+      "threadId": "01a1db98-1a0b-7383-9bcf-7753f49b891e"
+    }
+  ],
+  "owned": {
+    "At": "2026-11-14T20:24:57.4454797Z",
+    "Count": 38,
+    "Live": []
+  },
+  "observations": {
+    "nativeWriterConflict": {
+      "code": -32600,
+      "message": "already has an active writer",
+      "tuiOpen": true,
+      "newHostResumeAfterTuiClosed": "completed"
+    },
+    "busyFlag": {
+      "messageId": "msg_25251572dd834583a7",
+      "mentionAt": "2026-11-14T20:22:02.541Z",
+      "noticeAt": "2026-11-14T20:22:21.737Z",
+      "taskEnd": "2026-11-14T20:22:46.939Z"
+    },
+    "idleFlag": {
+      "messageId": "msg_c2dd90fd22684718bd",
+      "mentionAt": "2026-11-14T20:16:57.115Z",
+      "turnStarted": "2026-11-14T20:16:59.278Z",
+      "turnCompleted": "2026-11-14T20:17:03.684Z"
+    },
+    "flagDefault": false,
+    "flagTestOverride": true,
+    "allTuisExitCode": 0,
+    "costKnown": {
+      "input": 2618702,
+      "cached": 2363264,
+      "output": 11892,
+      "total": 2630594,
+      "uncached": 255438
+    }
+  }
+}

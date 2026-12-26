@@ -2,6 +2,13 @@ import assert from "node:assert/strict";
 import { loadDaemonConfig } from "../src/daemon/config.js";
 import { createDaemonServer, type DaemonServer } from "../src/daemon/server.js";
 import type { ProcessTablePort } from "../src/daemon/process-table-os.js";
+/** How the agent listing answers: "down" fails, and "ok" lists the agents. */
+const AGENTS_BY_MODE: Record<"ok" | "down", () => void> = {
+  down: () => {
+    throw new Error("agents unavailable");
+  },
+  ok: () => undefined
+};
 import type {
   ProcessRow,
   ProcessTableRead
@@ -42,8 +49,8 @@ export const TURN_MS = 60 * 60_000;
 export type World = {
   agents: ClientProcess[];
   rows: ProcessRow[];
-  agentsDown: boolean;
-  tableDown: boolean;
+  agentsMode: "ok" | "down";
+  tableMode: "available" | "down";
   presenceMs: number;
 };
 
@@ -55,24 +62,23 @@ export function worldOf(input: {
   return {
     agents: input.agents ?? [],
     rows: input.rows ?? [],
-    agentsDown: false,
-    tableDown: false,
+    agentsMode: "ok",
+    tableMode: "available",
     presenceMs: input.startMs
   };
 }
 
 /** The process table the world reports, read at each call. */
 function tableOf(world: World): ProcessTablePort {
+  const BY_MODE: Record<World["tableMode"], () => ProcessTableRead> = {
+    down: () => ({ status: "unavailable", reason: "command_failed" }),
+    available: () => ({
+      status: "available",
+      rows: world.rows.map((row) => ({ ...row }))
+    })
+  };
   return {
-    list: async (): Promise<ProcessTableRead> => {
-      if (world.tableDown) {
-        return { status: "unavailable", reason: "command_failed" };
-      }
-      return {
-        status: "available",
-        rows: world.rows.map((row) => ({ ...row }))
-      };
-    }
+    list: async (): Promise<ProcessTableRead> => BY_MODE[world.tableMode]()
   };
 }
 
@@ -98,9 +104,10 @@ export async function startOn(
         return world.presenceMs;
       },
       runAgents: async () => {
-        if (world.agentsDown) throw new Error("agents unavailable");
+        AGENTS_BY_MODE[world.agentsMode]();
         return JSON.stringify(world.agents);
-      }
+      },
+      readCodexProcesses: async () => ({ status: "available", resumes: [] })
     },
     processes: tableOf(world),
     registry: {

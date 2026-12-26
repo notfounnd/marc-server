@@ -6,6 +6,7 @@ import os from "node:os";
 import path from "node:path";
 import test, { type TestContext } from "node:test";
 import { McpTestProcess, repositoryFileExists } from "./mcp-process.js";
+import { waitUntil } from "./wait-until.js";
 
 const protocolMetadata = {
   "io.modelcontextprotocol/protocolVersion": "2026-07-28",
@@ -84,7 +85,7 @@ async function verifyModernStdioLifecycle(
     ttlMs: number;
     cacheScope: string;
   };
-  assert.equal(listingResult.tools.length, 27);
+  assert.equal(listingResult.tools.length, 28);
   assert.equal(listingResult.resultType, "complete");
   assert.equal(listingResult.ttlMs, 0);
   assert.equal(listingResult.cacheScope, "private");
@@ -194,23 +195,20 @@ for (const strategy of heartbeatCloseStrategies) {
       MARC_TOKEN: token
     });
     servers.add(runningServer);
-    let timeout: NodeJS.Timeout | undefined;
-    try {
-      await Promise.race([
-        renewed,
-        new Promise<never>((_resolve, reject) => {
-          timeout = setTimeout(
-            () =>
-              reject(
-                new Error("Fake daemon did not receive the initial lease.")
-              ),
-            5_000
-          );
-        })
-      ]);
-    } finally {
-      clearTimeout(timeout);
-    }
+    let landed = false;
+    renewed.then(
+      () => {
+        landed = true;
+      },
+      () => undefined
+    );
+    await Promise.race([
+      renewed,
+      waitUntil(() => landed, {
+        timeoutMs: 5_000,
+        describe: () => "The fake daemon's initial lease"
+      })
+    ]);
 
     await strategy.close(runningServer);
     assert.ok(requests.some((request) => request.method === "DELETE"));

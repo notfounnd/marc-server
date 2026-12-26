@@ -5,6 +5,7 @@ import { Slider } from "@/components/ui/slider";
 import { Switch } from "@/components/ui/switch";
 import { Button, classNames } from "./common.js";
 import { CyclesPerStageField } from "./workspace-settings-cycles.js";
+import { CodexRemoteModeField } from "./workspace-settings-codex.js";
 import { ListeningDefaultField } from "./workspace-settings-listening.js";
 import { TurnTimeoutField } from "./workspace-settings-turn-timeout.js";
 import type { MemoryIndexHealth } from "./types.js";
@@ -15,10 +16,12 @@ export function WorkspaceSettingsPanel({
   cyclesPerStage,
   turnTimeoutMinutes,
   listeningDefaultOn,
+  codexRemoteOn,
   onAutoRebuildChange,
   onCyclesPerStageChange,
   onTurnTimeoutMinutesChange,
   onListeningDefaultOnChange,
+  onCodexRemoteOnChange,
   onEmbeddingBatchSizeChange,
   onPrepareModel,
   onPurge,
@@ -29,10 +32,12 @@ export function WorkspaceSettingsPanel({
   cyclesPerStage?: number;
   turnTimeoutMinutes?: number;
   listeningDefaultOn?: boolean;
+  codexRemoteOn?: boolean;
   onAutoRebuildChange: (autoRebuild: boolean) => void;
   onCyclesPerStageChange?: (cycles: number) => Promise<void>;
   onTurnTimeoutMinutesChange?: (minutes: number) => Promise<void>;
   onListeningDefaultOnChange?: (defaultOn: boolean) => Promise<void>;
+  onCodexRemoteOnChange?: (remote: boolean) => Promise<void>;
   onEmbeddingBatchSizeChange: (embeddingBatchSize: number) => void;
   onPrepareModel: () => void;
   onPurge: () => void;
@@ -87,6 +92,13 @@ export function WorkspaceSettingsPanel({
         <ListeningDefaultField
           defaultOn={listeningDefaultOn}
           onSave={onListeningDefaultOnChange}
+          t={t}
+        />
+      ) : null}
+      {codexRemoteOn !== undefined && onCodexRemoteOnChange ? (
+        <CodexRemoteModeField
+          remote={codexRemoteOn}
+          onSave={onCodexRemoteOnChange}
           t={t}
         />
       ) : null}

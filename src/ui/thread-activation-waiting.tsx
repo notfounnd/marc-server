@@ -72,6 +72,7 @@ export function ActivationWaitingSection({
 const TONE_OF: Record<WaitingKind, string> = {
   start: "start",
   permission: "run",
+  host_permission: "run",
   continue: "fail",
   retry: "fail",
   stopped: "fail",

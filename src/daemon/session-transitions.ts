@@ -1,4 +1,5 @@
 import { timingSafeEqual } from "node:crypto";
+import type { ClientName } from "../core/client-identity.js";
 import type {
   BindingOwner,
   HeartbeatInput,
@@ -8,8 +9,10 @@ import type {
   RegistryFile,
   Refusal,
   SessionBinding,
-  SlotKey
+  SlotKey,
+  TokenTotalsRecord
 } from "../core/session-slots.js";
+import { hostOwnerOf } from "../core/session-slots.js";
 import type { ObservationPlan } from "./session-observation.js";
 
 /**
@@ -63,7 +66,7 @@ function adoptAction(context: ActionContext): Commit<ObserveResult> {
   const { identity } = context.input;
   const binding: SessionBinding = {
     ...context.slot,
-    client: "claude-code",
+    client: identity.client ?? "claude-code",
     nativeSessionId: identity.nativeSessionId,
     envSessionId: identity.envSessionId,
     hostId: identity.hostId,
@@ -188,10 +191,16 @@ export function reserveBinding(
   key: string,
   slot: SlotKey,
   reservation: {
+    /** Absent is the Claude Code client, which is the only one that opens a session today. */
+    client?: ClientName;
     hostId: string;
     nativeSessionId: string;
+    /** True while the Codex thread is not named yet. Absent or false for a named session. */
+    nativeSessionPending?: boolean;
     ownerToken: string;
     now: string;
+    /** The Codex host generation the owner runs under. Absent for a session that is not hosted. */
+    hostGeneration?: number;
   },
   origin: SessionBinding["origin"] = "open"
 ): { file: RegistryFile; generation: number } {
@@ -199,12 +208,19 @@ export function reserveBinding(
   const previous: SessionBinding | undefined = file.slots[key];
   const binding: SessionBinding = {
     ...slot,
-    client: "claude-code",
+    client: reservation.client ?? "claude-code",
     nativeSessionId: reservation.nativeSessionId,
+    ...(reservation.nativeSessionPending === true
+      ? { nativeSessionPending: true }
+      : {}),
     hostId: reservation.hostId,
     origin,
     generation,
-    owner: { ownerToken: reservation.ownerToken, reservedAt: reservation.now },
+    owner: {
+      ownerToken: reservation.ownerToken,
+      reservedAt: reservation.now,
+      ...hostOwnerOf(reservation.hostGeneration)
+    },
     boundAt: reservation.now,
     conflicts: [],
     ...carriedCostOf(previous, reservation.nativeSessionId)
@@ -216,16 +232,27 @@ export function reserveBinding(
 }
 
 /**
- * A session that continues keeps the total its last supervised turn reported, so the next turn costs only
- * the delta. A new session starts without one.
+ * A session that continues keeps the totals its last supervised turn reported, so the next turn costs or
+ * uses only the delta: the cost total and the token total. A new session starts without either.
  */
 function carriedCostOf(
   previous: SessionBinding | undefined,
   nativeSessionId: string
-): { lastCostUsd?: number } {
-  if (previous?.nativeSessionId !== nativeSessionId) return {};
-  if (previous.lastCostUsd === undefined) return {};
-  return { lastCostUsd: previous.lastCostUsd };
+): { lastCostUsd?: number; lastTokenTotal?: TokenTotalsRecord } {
+  if (previous === undefined) return {};
+  if (previous.nativeSessionId !== nativeSessionId) return {};
+  return {
+    ...definedOnly("lastCostUsd", previous.lastCostUsd),
+    ...definedOnly("lastTokenTotal", previous.lastTokenTotal)
+  };
+}
+
+function definedOnly<K extends string, V>(
+  key: K,
+  value: V | undefined
+): Partial<Record<K, V>> {
+  if (value === undefined) return {};
+  return { [key]: value } as Record<K, V>;
 }
 
 /** Owner check order: a released binding, then the token, then the generation. */
@@ -284,6 +311,15 @@ export function withSlot(
   binding: SessionBinding
 ): RegistryFile {
   return { ...file, slots: { ...file.slots, [key]: binding } };
+}
+
+/**
+ * The file without the slot. A pending Codex binding names no session, so when its run ends the slot is
+ * simply free again, with nothing to resume.
+ */
+export function withoutSlot(file: RegistryFile, key: string): RegistryFile {
+  const { [key]: _removed, ...slots } = file.slots;
+  return { ...file, slots };
 }
 
 export function refused(reason: string, currentGeneration?: number): Refusal {

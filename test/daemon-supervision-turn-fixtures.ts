@@ -35,6 +35,8 @@ import {
   SECOND,
   START_MS
 } from "./daemon-supervision-fixtures.js";
+import { removeWorkspace } from "./daemon-session-http-fixtures.js";
+import { waitUntil } from "./wait-until.js";
 
 /** The stand-in for `claude -p`, run with the node executable and no shell. */
 export const FAKE_CLIENT = fileURLToPath(
@@ -88,12 +90,14 @@ export function turnPorts(clock: Clock): TurnPorts {
 /** Moves the fake clock forward, firing every timer that comes due on the way, in order. */
 export function advance(clock: Clock, ms: number): void {
   const target = clock.ms + ms;
-  let due = nextDue(clock, target);
-  while (due !== undefined) {
+  for (
+    let due = nextDue(clock, target);
+    due !== undefined;
+    due = nextDue(clock, target)
+  ) {
     clock.timers = clock.timers.filter((timer) => timer !== due);
     clock.ms = due.at;
     due.fire();
-    due = nextDue(clock, target);
   }
   clock.ms = target;
 }
@@ -126,7 +130,7 @@ const LAUNCH: Record<
   })
 };
 
-async function startWith(
+export async function startWith(
   clock: Clock,
   extra: Partial<SupervisionOptions>,
   processes?: ProcessTablePort
@@ -141,7 +145,8 @@ async function startWith(
     presence: {
       hostId: "supervision-host",
       now: () => clock.ms,
-      runAgents: async () => "[]"
+      runAgents: async () => "[]",
+      readCodexProcesses: async () => ({ status: "available", resumes: [] })
     },
     registry: {
       now: () => isoOf(clock.ms),
@@ -191,14 +196,7 @@ export async function turnThread(
   const daemon = await startWith(clock, LAUNCH[launch](held), processes);
   t.after(() => daemon.close());
   const ws = await workspaceWithThread();
-  t.after(() =>
-    fs.rm(ws.root, {
-      recursive: true,
-      force: true,
-      maxRetries: 10,
-      retryDelay: 100
-    })
-  );
+  t.after(() => removeWorkspace(ws.root));
   await registered(daemon, ws.info);
   await registerAgent(ws.root, {
     id: SECOND,
@@ -289,15 +287,17 @@ export async function waitForCards(
   thread: TurnThread,
   done: (records: SupervisionRecord[]) => boolean
 ): Promise<SupervisionRecord[]> {
-  const deadline = Date.now() + 20_000;
-  let records = await cardsOf(thread);
-  while (!done(records) && Date.now() < deadline) {
-    await new Promise((resolve) => setTimeout(resolve, 25));
-    records = await cardsOf(thread);
-  }
-  assert.ok(
-    done(records),
-    "the cards did not reach the expected state in time"
+  let records: SupervisionRecord[] = [];
+  await waitUntil(
+    async () => {
+      records = await cardsOf(thread);
+      return done(records);
+    },
+    {
+      timeoutMs: 20_000,
+      intervalMs: 25,
+      describe: () => "the cards to reach the expected state"
+    }
   );
   return records;
 }

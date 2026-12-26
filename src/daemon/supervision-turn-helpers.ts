@@ -1,6 +1,15 @@
 import type { ChildProcess } from "node:child_process";
-import type { SupervisionRecord } from "../core/activation-supervision-types.js";
-import type { RunOutcome } from "../core/client-adapters.js";
+import type {
+  SupervisionRecord,
+  SupervisionTurn
+} from "../core/activation-supervision-types.js";
+import type { SessionBinding } from "../core/session-slots.js";
+import type {
+  ClientAdapter,
+  HeadlessPromptInput,
+  PromptSession,
+  RunOutcome
+} from "../core/client-adapters.js";
 import type { AdoptedRun } from "./supervision-adopted-run.js";
 import type { PermissionTarget } from "./supervision-runner.js";
 import type { SessionServices } from "./session-views.js";
@@ -63,27 +72,95 @@ export function isoOf(ms: number | undefined): string | undefined {
   return new Date(ms).toISOString();
 }
 
+/** The start instant the card recorded, or else the one the binding recorded for the same pid. */
+export function knownStartOf(
+  turn: SupervisionTurn,
+  binding: SessionBinding | undefined
+): number | undefined {
+  if (turn.startedAt !== undefined) return Date.parse(turn.startedAt);
+  if (binding?.owner.clientPid !== turn.pid) return undefined;
+  return binding?.owner.clientStartedAt;
+}
+
 /**
- * The headless prompt carries the recipient's own last message as its cursor, so a turn reads only what
- * came after it; with no own message, the turn reads the whole thread. A continuation asks for the
- * continue prompt, which is the same for every turn.
+ * The instant the presence grace of the process counts from: its start when one is known, else the instant
+ * the card went running. Undefined only for a card that recorded neither.
  */
-export function promptOf(plan: LaunchPlan, deadline: string): string {
-  if (plan.continuation) return plan.adapter.continuePrompt();
-  return plan.adapter.headlessPrompt({
-    threadId: plan.threadId,
+export function sinceOf(
+  turn: SupervisionTurn,
+  known: number | undefined
+): number | undefined {
+  if (known !== undefined) return known;
+  if (turn.runningAt === undefined) return undefined;
+  return Date.parse(turn.runningAt);
+}
+
+/** The facts a headless prompt is built from. A hosted delivery builds its prompt from the same ones. */
+export type PromptFacts = Pick<
+  LaunchPlan,
+  "threadId" | "recipient" | "messageId" | "author" | "continuation"
+>;
+
+/** The texts a transport sends: the mention's text for a session, and the continue prompt. Both transports have them. */
+export type TurnTexts = {
+  prompt(input: HeadlessPromptInput): string;
+  continuePrompt(): string;
+};
+
+/**
+ * The text a headless turn sends. The rule is the same as the App Server one, see turnPromptOf.
+ */
+export function promptOf(plan: LaunchPlan, adapter: ClientAdapter): string {
+  return turnPromptOf(plan, {
+    prompt: (input) => adapter.headlessPrompt(input),
+    continuePrompt: () => adapter.continuePrompt()
+  });
+}
+
+/**
+ * The text a turn sends, shared by the headless and the App Server transports. Only a continuation of an existing
+ * session gets the continue prompt. A new session always gets its own text, even when the turn is a continuation,
+ * so a session that was just created never receives the continue prompt.
+ */
+export function turnPromptOf(plan: LaunchPlan, texts: TurnTexts): string {
+  if (plan.continuation && plan.mode === "resume") {
+    return texts.continuePrompt();
+  }
+  return texts.prompt(promptInputOf(plan, sessionOf(plan.mode)));
+}
+
+/** A turn that creates its native session is "new"; a turn that resumes an existing one is "existing". */
+export function sessionOf(mode: "new" | "resume"): PromptSession {
+  return mode === "new" ? "new" : "existing";
+}
+
+/**
+ * A hosted delivery sends a message into a session that the host already holds, so its prompt is always the
+ * existing-session one.
+ */
+export function hostedPromptInputOf(plan: PromptFacts): HeadlessPromptInput {
+  return promptInputOf(plan, "existing");
+}
+
+/** The facts every client's prompt is built from: the profile, the thread, the card's message, the author and the session. */
+export function promptInputOf(
+  plan: PromptFacts,
+  session: PromptSession
+): HeadlessPromptInput {
+  return {
     profile: plan.recipient,
+    threadId: plan.threadId,
     messageId: plan.messageId,
     author: plan.author,
-    deadline,
-    cursor: plan.cursor
-  });
+    session
+  };
 }
 
 /** What the executor saw of the process: a timeout and a kill by a signal are told apart, and a spawn error names a missing client. */
 export function runOutcomeOf(
   raw: RawOutput,
   plan: LaunchPlan,
+  adapter: ClientAdapter,
   active: ActiveRun | undefined
 ): RunOutcome {
   return {
@@ -94,7 +171,7 @@ export function runOutcomeOf(
       !(active?.lostOwner ?? false),
     missingClient: raw.spawnError === "ENOENT",
     exitCode: raw.exitCode,
-    parsed: plan.adapter.parseResult(raw.stdout, plan.sessionId),
+    parsed: adapter.parseResult(raw.stdout, plan.sessionId),
     stderr: raw.stderr
   };
 }

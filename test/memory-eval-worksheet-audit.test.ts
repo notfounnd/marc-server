@@ -107,17 +107,16 @@ test("a summary of grade 3 removes the layer rows of its group in the worksheet;
   )[0];
   assert.ok(layered !== undefined, "the fixture has a layered row");
 
-  const withGrade = (grade: RelevanceGrade): EvalDataset => ({
-    ...dataset,
-    cases: dataset.cases.map((evalCase) =>
-      evalCase.id === layered.caseId
-        ? {
-            ...evalCase,
-            judgments: { ...evalCase.judgments, [layered.threadId]: grade }
-          }
-        : evalCase
-    )
-  });
+  const withGrade = (grade: RelevanceGrade): EvalDataset => {
+    const GRADE = { [layered.caseId]: { [layered.threadId]: grade } };
+    return {
+      ...dataset,
+      cases: dataset.cases.map((evalCase) => ({
+        ...evalCase,
+        judgments: { ...evalCase.judgments, ...GRADE[evalCase.id] }
+      }))
+    };
+  };
   const saturated = await buildWorksheet({
     capture,
     dataset: withGrade(3),

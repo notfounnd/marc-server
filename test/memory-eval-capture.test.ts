@@ -154,8 +154,8 @@ test("compares temporary record ids with the production manifest, read-only", as
   });
   const capture = await readCaptureFile(first.result.captureDir);
   const recordIdsByThread = new Map<string, string[]>();
-  for (const record of capture.records) {
-    if (record.layer !== 0) continue;
+  const layerZero = capture.records.filter((record) => record.layer === 0);
+  for (const record of layerZero) {
     const current = recordIdsByThread.get(record.threadId) ?? [];
     recordIdsByThread.set(record.threadId, [...current, record.recordId]);
   }

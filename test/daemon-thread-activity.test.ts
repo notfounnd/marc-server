@@ -34,6 +34,7 @@ import {
   threadPath
 } from "./daemon-thread-state-fixtures.js";
 import type { ThreadActivitySnapshot } from "../src/core/thread-activity-markdown.js";
+import { removeWorkspace } from "./daemon-session-http-fixtures.js";
 
 const SECRETS = [
   "native-secret-123",
@@ -63,7 +64,7 @@ test("the activity snapshot lists bound and posting profiles, the stage outcomes
   const h = await stateHarness();
   t.after(() => h.cleanup());
   const ws = await workspaceWithThread();
-  t.after(() => fs.rm(ws.root, { recursive: true, force: true }));
+  t.after(() => removeWorkspace(ws.root));
   const scope = { workspaceId: ws.info.id, threadId: ws.threadId };
   const registry = createSessionRegistry(
     h.dataDir,
@@ -163,7 +164,7 @@ test("a thread with a corrupt state file has no activity snapshot", async (t) =>
   const h = await stateHarness();
   t.after(() => h.cleanup());
   const ws = await workspaceWithThread();
-  t.after(() => fs.rm(ws.root, { recursive: true, force: true }));
+  t.after(() => removeWorkspace(ws.root));
   await fs.mkdir(path.dirname(threadPath(h.dataDir, ws.info.id, ws.threadId)), {
     recursive: true
   });
@@ -188,7 +189,7 @@ test("the daemon route returns the snapshot, is 404 for an unknown thread, and i
   const daemon = await startDaemon();
   t.after(() => daemon.close());
   const ws = await workspaceWithThread();
-  t.after(() => fs.rm(ws.root, { recursive: true, force: true }));
+  t.after(() => removeWorkspace(ws.root));
   await registered(daemon, ws.info);
   const base = {
     workspaceId: ws.info.id,
@@ -231,7 +232,7 @@ test("the closing summary asks a configured daemon, which answers with the recor
   const daemon = await startDaemon();
   t.after(() => daemon.close());
   const ws = await workspaceWithThread();
-  t.after(() => fs.rm(ws.root, { recursive: true, force: true }));
+  t.after(() => removeWorkspace(ws.root));
   await registered(daemon, ws.info);
 
   const recorded = await fetchThreadActivity(

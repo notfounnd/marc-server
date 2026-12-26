@@ -8,6 +8,11 @@ import { DegradedNotice } from "./thread-sessions-row.js";
 import { PendingPanel } from "./thread-sessions-pending.js";
 import { SlotGroups } from "./thread-sessions-groups.js";
 import {
+  COPY_LABEL_KEYS,
+  copyRemoteCommand,
+  type RemoteCopy
+} from "./thread-sessions-copy.js";
+import {
   useThreadSessions,
   type ThreadSessionsState,
   type ThreadSessionsStatus
@@ -16,6 +21,7 @@ import type {
   ApiGet,
   MarkdownLinkHandler,
   Thread,
+  ThreadSessionSlot,
   ThreadSessionsView,
   Translate,
   Workspace
@@ -44,6 +50,11 @@ export function ThreadSessionsMenu({
   const { t } = useTranslation();
   const [open, setOpen] = React.useState(false);
   const [expanded, setExpanded] = React.useState<Expansion>(COLLAPSED);
+  const remoteCopy: RemoteCopy = {
+    writeText: writeClipboard,
+    notify: showNotification,
+    t
+  };
   const sessions = useThreadSessions({
     api,
     workspaceId: workspace.id,
@@ -85,6 +96,11 @@ export function ThreadSessionsMenu({
         t={t}
         onOpenLink={goTo}
         onCopy={(text) => copyCommand(text, t)}
+        onCopyRemote={(slot) => {
+          if (slot.copyRemote !== undefined) {
+            copyRemoteCommand(remoteCopy, slot.copyRemote.shell);
+          }
+        }}
         expanded={expanded}
         onToggle={toggle}
       />
@@ -134,6 +150,7 @@ type BodyProps = {
   t: Translate;
   onOpenLink: MarkdownLinkHandler;
   onCopy: (text: string) => void;
+  onCopyRemote?: (slot: ThreadSessionSlot) => void;
   expanded: Expansion;
   onToggle: (key: keyof Expansion) => void;
 };
@@ -150,12 +167,21 @@ const BODY_RENDERERS: Record<
       {sessions.reason ? <p>{sessions.reason}</p> : null}
     </div>
   ),
-  ready: ({ sessions, t, onOpenLink, onCopy, expanded, onToggle }) => (
+  ready: ({
+    sessions,
+    t,
+    onOpenLink,
+    onCopy,
+    onCopyRemote,
+    expanded,
+    onToggle
+  }) => (
     <ReadyBody
       view={sessions.view}
       t={t}
       onOpenLink={onOpenLink}
       onCopy={onCopy}
+      onCopyRemote={onCopyRemote}
       expanded={expanded}
       onToggle={onToggle}
     />
@@ -176,6 +202,7 @@ function ReadyBody({
   t,
   onOpenLink,
   onCopy,
+  onCopyRemote,
   expanded,
   onToggle
 }: {
@@ -183,6 +210,7 @@ function ReadyBody({
   t: Translate;
   onOpenLink: MarkdownLinkHandler;
   onCopy: (text: string) => void;
+  onCopyRemote?: (slot: ThreadSessionSlot) => void;
   expanded: Expansion;
   onToggle: (key: keyof Expansion) => void;
 }) {
@@ -199,6 +227,7 @@ function ReadyBody({
         slots={view.slots}
         t={t}
         onCopy={onCopy}
+        onCopyRemote={onCopyRemote}
         otherOpen={expanded.other}
         onToggleOther={() => onToggle("other")}
       />
@@ -220,6 +249,7 @@ async function writeClipboard(text: string): Promise<void> {
 
 /** Every label key the menu can show, for the catalog test. Table keys are not literal t() calls. */
 export const MENU_LABEL_KEYS: string[] = [
+  ...COPY_LABEL_KEYS,
   "Thread sessions",
   "Thread sessions, pending: {{count}}",
   "Loading sessions",

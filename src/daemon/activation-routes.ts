@@ -8,6 +8,7 @@ import {
 import { writeThreadPolicy } from "../core/activation-policy-store.js";
 import { isRecord } from "../core/activation-rules.js";
 import { listAgentProfiles } from "../core/workspace.js";
+import type { WorkspaceInfo } from "../core/types.js";
 import type { StageMappingChoice } from "./activation-activity.js";
 import {
   activationBody,
@@ -17,11 +18,12 @@ import {
 import { json, readBody } from "./http.js";
 import type { UiEventBus } from "./events.js";
 import { RESERVATION_ROUTES } from "./activation-reservation-routes.js";
+import { LISTENER_ROUTES } from "./listener-routes.js";
 import { STAGE_ROUTES } from "./activation-stage-routes.js";
 import { LEAD_ROUTES } from "./activation-lead-routes.js";
 import { SUPERVISION_ROUTES } from "./activation-supervision-routes.js";
 import { PERMISSION_ROUTES } from "./supervision-permission-routes.js";
-import { emitChanged, refuse } from "./activation-route-io.js";
+import { emitChanged, judgmentChanged, refuse } from "./activation-route-io.js";
 import type { SessionServices } from "./session-routes.js";
 import {
   threadFor,
@@ -37,6 +39,7 @@ export type ActivationRouteContext = TargetContext & {
   events: UiEventBus;
   activation: ActivationServices;
   sessions: SessionServices;
+  onJudgmentChange: (ws: WorkspaceInfo, threadId?: string) => Promise<void>;
 };
 
 type RouteMatch = RegExpExecArray;
@@ -86,6 +89,7 @@ export const ACTIVATION_ROUTES: ActivationRoute[] = [
   ...STAGE_ROUTES,
   ...LEAD_ROUTES,
   ...RESERVATION_ROUTES,
+  ...LISTENER_ROUTES,
   ...SUPERVISION_ROUTES,
   ...PERMISSION_ROUTES
 ];
@@ -149,11 +153,13 @@ async function putThreadPolicy(
   if (errors.length > 0) return json(context.response, 400, { errors });
 
   const scope = scopeOf(target.workspace, target.threadId);
+  if (!result.policy.enabled) await context.activation.ledger.disable(scope);
   const outcome = result.policy.enabled
     ? await context.activation.ledger.authorize(
         scope,
         result.policy,
-        confirmedMappingOf(body)
+        confirmedMappingOf(body),
+        target.workspace
       )
     : undefined;
   if (outcome?.decision === "refused") {
@@ -175,12 +181,25 @@ async function putThreadPolicy(
   if (written === "closed") {
     return refuse(context.response, "thread_closed", 409);
   }
-  emitChanged(context, target.workspace.id, target.threadId);
+  await judgmentChanged(context, target.workspace, target.threadId);
   json(
     context.response,
     200,
     await activationBody(context.activation, target.workspace, target.threadId)
   );
+}
+
+/**
+ * A pause only shows in the UI: the mentions it holds stay held. A resume frees them, so only it runs the pass that
+ * judges them. A pass on a pause would move the cards awaiting an approval, which the pause must leave as they are.
+ */
+async function pauseChanged(
+  context: ActivationRouteContext,
+  workspace: WorkspaceInfo,
+  paused: boolean
+): Promise<void> {
+  if (paused) return emitChanged(context, workspace.id);
+  await judgmentChanged(context, workspace);
 }
 
 /** Route: POST /api/workspaces/:id/activation/pause and /resume */
@@ -198,7 +217,7 @@ async function setPausedRoute(
   if (result.decision === "refused") {
     return refuse(context.response, result.reason, 409);
   }
-  emitChanged(context, workspace.id);
+  await pauseChanged(context, workspace, paused);
   json(context.response, 200, result);
 }
 
@@ -217,7 +236,7 @@ async function postRecover(
   if (result.decision === "refused") {
     return refuse(context.response, result.reason, 409);
   }
-  emitChanged(context, workspace.id);
+  await judgmentChanged(context, workspace);
   json(context.response, 200, result);
 }
 

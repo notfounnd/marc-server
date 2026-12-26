@@ -16,6 +16,8 @@ import {
   type LiveProcess,
   type Reply
 } from "./daemon-session-http-fixtures.js";
+import { removeWorkspace } from "./daemon-session-http-fixtures.js";
+import { waitUntil as waitForCondition } from "./wait-until.js";
 
 /** The waiter and the recipient of the mentions: a registered architect profile. */
 export const CODEX = "codex-software-architect";
@@ -52,7 +54,7 @@ export async function governedThread(
   const daemon = await startDaemon([...live, BOUND_CLIENT]);
   t.after(() => daemon.close());
   const ws = await workspaceWithThread();
-  t.after(() => fs.rm(ws.root, { recursive: true, force: true }));
+  t.after(() => removeWorkspace(ws.root));
   await registered(daemon, ws.info);
   await registerAgent(ws.root, {
     id: CODEX,
@@ -167,34 +169,31 @@ export function recordOf(file: ThreadFile, messageId: string) {
   return file.reservations?.find((item) => item.messageId === messageId);
 }
 
-export function delay(ms: number): Promise<void> {
-  return new Promise((resolve) => setTimeout(resolve, ms));
-}
-
 export type WaitLimits = { timeoutMs: number; intervalMs: number };
 
 /**
  * Reads a value until the predicate holds, within a time limit. When the limit passes, it fails with
- * the last value read. The loop only waits for an observable condition: it never chooses whether or
- * how a scenario runs.
+ * the last value read. It waits for an observable condition through the shared helper: it never
+ * chooses whether or how a scenario runs.
  */
 export async function waitUntil<T>(
   read: () => Promise<T>,
   predicate: (value: T) => boolean,
   limits: WaitLimits
 ): Promise<T> {
-  const deadline = Date.now() + limits.timeoutMs;
-  let last = await read();
-  while (!predicate(last)) {
-    if (Date.now() >= deadline) {
-      throw new Error(
-        `condition not met within ${limits.timeoutMs} ms; last value: ${JSON.stringify(last)}`
-      );
+  let last: T | undefined;
+  await waitForCondition(
+    async () => {
+      last = await read();
+      return predicate(last);
+    },
+    {
+      timeoutMs: limits.timeoutMs,
+      intervalMs: limits.intervalMs,
+      describe: () => `condition (last value: ${JSON.stringify(last)})`
     }
-    await delay(limits.intervalMs);
-    last = await read();
-  }
-  return last;
+  );
+  return last as T;
 }
 
 export type CliRun = { code: number; stdout: string };
@@ -286,4 +285,9 @@ export function lineOf(run: CliRun): Record<string, unknown> {
   const lines = run.stdout.split(/\r?\n/).filter((line) => line.length > 0);
   assert.equal(lines.length, 1, `expected one stdout line, got: ${run.stdout}`);
   return JSON.parse(lines[0]) as Record<string, unknown>;
+}
+
+/** The message of an assertion on a finished wait: its exit code and the stdout it printed. */
+export function diagnosisOf(run: CliRun): string {
+  return `wait exit code ${run.code}; stdout: ${run.stdout.trim() || "(empty)"}`;
 }

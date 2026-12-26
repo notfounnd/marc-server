@@ -1,4 +1,3 @@
-import type { ChildProcess } from "node:child_process";
 import type { SupervisionRecord } from "../core/activation-supervision-types.js";
 import {
   deadlineNotice,
@@ -7,8 +6,8 @@ import {
   type DeadlineNotice
 } from "../core/activation-turn-timeout.js";
 import type { ToolShell } from "../core/agent-launch.js";
+import type { ClientAdapter } from "../core/client-adapters.js";
 import { permissionLaunchArgs } from "../core/supervision-permissions.js";
-import { treeKillFor } from "../core/process-tree-kill.js";
 import {
   errorTurnResult,
   turnResultOf,
@@ -20,8 +19,6 @@ import type {
   SupervisionScope
 } from "./supervision-runner.js";
 import {
-  isSameProcess,
-  killTree,
   launchTurn,
   type RawOutput,
   type TurnPorts
@@ -29,17 +26,27 @@ import {
 import { finishIn } from "./supervision-turn-finish.js";
 import { watchAdopted, type AdoptedRun } from "./supervision-adopted-run.js";
 import { recheckIn } from "./supervision-turn-second-pass.js";
+import { deliverHosted } from "./supervision-hosted-deliver.js";
+import { dispatchTurn, type TurnKind } from "./supervision-turn-dispatch.js";
 import {
   isoOf,
   listedStartOf,
   promptOf,
   runningOf,
   runOutcomeOf,
-  startedAtOf,
   targetOfActive,
   targetOfAdopted,
   type ActiveRun
 } from "./supervision-turn-helpers.js";
+import {
+  killProcessTree,
+  settleRun,
+  stopRunWatching,
+  watchRun
+} from "./supervision-turn-lifecycle.js";
+import { runAppServerTurn } from "./codex-turn-executor.js";
+import { CODEX_RESOLVER, type CodexResolverPort } from "./codex-resolver.js";
+import type { PermissionStore } from "./supervision-permission-store.js";
 import type {
   LaunchPlan,
   TurnHost,
@@ -67,16 +74,14 @@ export type TurnRunnerDeps = {
   onDeadline?: (runId: string) => void;
   /** Called once when a run ends, launched or adopted, for any reason. Its open permission requests are denied. */
   onTurnEnd?: (runId: string) => void;
+  /** The Codex CLI finder, read at each turn. Absent uses the production resolver. */
+  codexResolver?: () => CodexResolverPort;
+  /** The daemon's permission store, where the approvals of an App Server turn are opened. */
+  permissions: PermissionStore;
 };
 
 /** The shell of a supervised turn. It is the client's default, as the interactive launch uses it. */
 const TURN_TOOL_SHELL: ToolShell = "default";
-
-/** Refusals of the owner heartbeat that mean the thread is gone, so nothing is written any more. */
-const SILENT_REFUSALS: readonly string[] = [
-  "thread_closed",
-  "registry_invalid"
-];
 
 export function createSupervisionTurnRunner(deps: TurnRunnerDeps): TurnRunner {
   const runs = new Map<string, ActiveRun>();
@@ -93,6 +98,18 @@ export function createSupervisionTurnRunner(deps: TurnRunnerDeps): TurnRunner {
     inFlight.add(pending);
   }
 
+  type TurnCall = {
+    host: TurnHost;
+    scope: TurnScope;
+    record: SupervisionRecord;
+  };
+
+  /** The routes of a supervised turn by its kind: a hosted card is delivered, and a process card launches its client. */
+  const ROUTES: Record<TurnKind, (call: TurnCall) => Promise<void>> = {
+    hosted: ({ host, scope, record }) => deliverHosted(host, scope, record),
+    process: ({ host, scope, record }) => launchProcess(host, scope, record)
+  };
+
   async function execute(
     scope: SupervisionScope,
     record: SupervisionRecord
@@ -101,11 +118,22 @@ export function createSupervisionTurnRunner(deps: TurnRunnerDeps): TurnRunner {
       workspace: scope.workspace,
       threadId: scope.threadId
     };
-    const host = deps.host();
-    const outcome = await recheckIn(host, turnScope, record);
+    return dispatchTurn(ROUTES, {
+      host: deps.host(),
+      scope: turnScope,
+      record
+    });
+  }
+
+  async function launchProcess(
+    host: TurnHost,
+    scope: TurnScope,
+    record: SupervisionRecord
+  ): Promise<void> {
+    const outcome = await recheckIn(host, scope, record);
     if (outcome.status !== "launch") return;
     try {
-      await runTurn(host, turnScope, record, outcome.plan);
+      await runTurn(host, scope, record, outcome.plan);
     } finally {
       deps.onTurnEnd?.(outcome.plan.runId);
     }
@@ -117,12 +145,47 @@ export function createSupervisionTurnRunner(deps: TurnRunnerDeps): TurnRunner {
     record: SupervisionRecord,
     plan: LaunchPlan
   ): Promise<void> {
+    const deadline = deps.ports().now() + plan.turnTimeoutMinutes * MINUTE_MS;
+    const adapter = plan.adapter;
+    if (adapter.kind === "app_server") {
+      return runAppServerTurn({
+        host,
+        scope,
+        record,
+        plan,
+        adapter,
+        deadline,
+        ports: deps.ports(),
+        resolver: resolverOf(),
+        registry: {
+          add: (active) => runs.set(active.plan.runId, active),
+          remove: (runId) => runs.delete(runId)
+        },
+        onDeadline: () => deps.onDeadline?.(plan.runId),
+        permissions: deps.permissions
+      });
+    }
+    return runHeadless(host, scope, record, plan, adapter, deadline);
+  }
+
+  /** The Codex CLI finder of a turn: the injected one when a test gives one, the production resolver otherwise. */
+  function resolverOf(): CodexResolverPort {
+    return deps.codexResolver?.() ?? CODEX_RESOLVER;
+  }
+
+  async function runHeadless(
+    host: TurnHost,
+    scope: TurnScope,
+    record: SupervisionRecord,
+    plan: LaunchPlan,
+    adapter: ClientAdapter,
+    deadline: number
+  ): Promise<void> {
     const ports = deps.ports();
-    const deadline = ports.now() + plan.turnTimeoutMinutes * MINUTE_MS;
-    const launch = plan.adapter.headlessLaunch({
+    const launch = adapter.headlessLaunch({
       mode: plan.mode,
       sessionId: plan.sessionId,
-      prompt: promptOf(plan, new Date(deadline).toISOString()),
+      prompt: promptOf(plan, adapter),
       model: plan.model,
       workspaceRoot: plan.workspaceRoot,
       toolShell: TURN_TOOL_SHELL,
@@ -134,7 +197,7 @@ export function createSupervisionTurnRunner(deps: TurnRunnerDeps): TurnRunner {
     const pid = await turn.spawned;
     if (pid === undefined) {
       const raw = await turn.finished;
-      return settle(host, scope, record, plan, raw, undefined);
+      return settle(host, scope, record, plan, adapter, raw, undefined);
     }
     const listed = await listedStartOf(host.sessions.presence, pid);
     const started = await runningOf(host, scope, record, pid, {
@@ -144,16 +207,24 @@ export function createSupervisionTurnRunner(deps: TurnRunnerDeps): TurnRunner {
     });
     if (started === "closed") {
       // The thread closed under the turn: its state is gone, so nothing is written.
-      killByPid(turn.child, pid);
+      killProcessTree(turn.child, pid);
       await turn.finished;
       return;
     }
     if (started !== "done") {
       // The card could not be marked running. The turn ends as an error, through the same end, so the card
       // never stays in starting with a live process behind it.
-      killByPid(turn.child, pid);
+      killProcessTree(turn.child, pid);
       await turn.finished;
-      await finishIn(host, scope, record, plan.slot, errorTurnResult(), false);
+      await finishIn(
+        host,
+        scope,
+        record,
+        plan.slot,
+        errorTurnResult(),
+        false,
+        plan.ownerToken
+      );
       return;
     }
     const active: ActiveRun = {
@@ -171,100 +242,26 @@ export function createSupervisionTurnRunner(deps: TurnRunnerDeps): TurnRunner {
       stopped: false
     };
     runs.set(plan.runId, active);
-    watch(host, active);
+    watchRun(host, ports, active, () => deps.onDeadline?.(plan.runId));
     const raw = await turn.finished;
-    stopWatching(active);
+    stopRunWatching(ports, active);
     runs.delete(plan.runId);
-    return settle(host, scope, record, plan, raw, active);
+    return settle(host, scope, record, plan, adapter, raw, active);
   }
 
   /** Writes the end of the turn, unless the thread closed under it. */
-  async function settle(
+  function settle(
     host: TurnHost,
     scope: TurnScope,
     record: SupervisionRecord,
     plan: LaunchPlan,
+    adapter: ClientAdapter,
     raw: RawOutput,
     active: ActiveRun | undefined
   ): Promise<void> {
-    if (active?.silent) return;
-    const run = runOutcomeOf(raw, plan, active);
-    const result: TurnResult = turnResultOf(
-      run,
-      plan.adapter,
-      plan.lastCostUsd
-    );
-    await finishIn(
-      host,
-      scope,
-      record,
-      plan.slot,
-      result,
-      active?.lostOwner ?? false
-    );
-  }
-
-  /** Starts the deadline, the kill at the end of the grace period, and the owner heartbeat. */
-  function watch(host: TurnHost, active: ActiveRun): void {
-    const ports = deps.ports();
-    const now = ports.now();
-    const runId = active.plan.runId;
-    active.timers.push(
-      ports.setTimer(() => deps.onDeadline?.(runId), active.deadline - now)
-    );
-    active.timers.push(
-      ports.setTimer(
-        () => killAtGraceEnd(active),
-        active.deadline + STOP_GRACE_MS - now
-      )
-    );
-    void beat(host, active);
-  }
-
-  function killAtGraceEnd(active: ActiveRun): void {
-    if (active.stopped) return;
-    active.timedOut = true;
-    killByPid(active.child, active.pid);
-  }
-
-  function killByPid(child: ChildProcess, pid: number): void {
-    if (!isSameProcess(child, pid)) return;
-    const planned = treeKillFor(pid, process.platform);
-    if (planned.status === "planned") killTree(planned.plan);
-  }
-
-  /** Renews the owner's binding with the process as its client. A refusal ends the turn without a second owner. */
-  async function beat(host: TurnHost, active: ActiveRun): Promise<void> {
-    if (active.stopped) return;
-    const reply = await host.sessions.registry.heartbeat({
-      slot: active.plan.slot,
-      generation: active.plan.generation,
-      ownerToken: active.plan.ownerToken,
-      clientPid: active.pid,
-      clientStartedAt: await startedAtOf(host.sessions.presence, active)
-    });
-    if (reply.decision === "refused") {
-      return onRefusal(active, reply.reason);
-    }
-    if (active.stopped) return;
-    active.timers.push(
-      deps
-        .ports()
-        .setTimer(() => void beat(host, active), deps.ports().heartbeatMs)
-    );
-  }
-
-  function onRefusal(active: ActiveRun, reason: string): void {
-    active.silent = SILENT_REFUSALS.includes(reason);
-    active.lostOwner = !active.silent;
-    killByPid(active.child, active.pid);
-  }
-
-  function stopWatching(active: ActiveRun): void {
-    active.stopped = true;
-    const ports = deps.ports();
-    for (const timer of active.timers) ports.clearTimer(timer);
-    active.timers.length = 0;
+    const run = runOutcomeOf(raw, plan, adapter, active);
+    const result: TurnResult = turnResultOf(run, adapter, plan.lastCostUsd);
+    return settleRun(host, scope, record, plan, active, result);
   }
 
   return {

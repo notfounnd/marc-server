@@ -45,6 +45,10 @@ export type ProcessMark = {
   startedAt: string | undefined;
   deadlineAt: string;
   runningAt: string;
+  /** The client executable's version, recorded on the turn when the client has one. */
+  clientVersion?: string;
+  /** Where the client executable was found, for example "npm via PATH", recorded beside its version. */
+  clientOrigin?: string;
 };
 
 function runningStep(
@@ -84,9 +88,22 @@ export function withProcess(
     deadlineAt: process.deadlineAt,
     runningAt: process.runningAt
   };
+  const withClient = withClientOf(base, process);
   const startedAt = process.startedAt;
-  if (startedAt === undefined) return base;
-  return { ...base, startedAt };
+  if (startedAt === undefined) return withClient;
+  return { ...withClient, startedAt };
+}
+
+function withClientOf(
+  turn: SupervisionTurn,
+  process: ProcessMark
+): SupervisionTurn {
+  const withVersion =
+    process.clientVersion === undefined
+      ? turn
+      : { ...turn, clientVersion: process.clientVersion };
+  if (process.clientOrigin === undefined) return withVersion;
+  return { ...withVersion, clientOrigin: process.clientOrigin };
 }
 
 /**
@@ -99,11 +116,13 @@ export async function finishIn(
   record: SupervisionRecord,
   slot: SlotKey,
   result: TurnResult,
-  lostOwner: boolean
+  lostOwner: boolean,
+  ownerToken?: string
 ): Promise<StepStatus> {
   const written = await host.services.threads.update<StepStatus>(
     scopeOf(scope.workspace, scope.threadId),
-    (file) => finishStep(host, record, slot, result, lostOwner, file)
+    (file) =>
+      finishStep(host, record, slot, result, lostOwner, file, ownerToken)
   );
   return statusOf(written);
 }
@@ -114,7 +133,8 @@ function finishStep(
   slot: SlotKey,
   result: TurnResult,
   lostOwner: boolean,
-  file: ThreadFile
+  file: ThreadFile,
+  ownerToken: string | undefined
 ): ThreadStep<StepStatus> {
   const state = supervisionOf(file);
   const card = findRecord(state.records, record.messageId, record.recipient);
@@ -130,7 +150,9 @@ function finishStep(
         binding: file.slots[key],
         turn: card.turn,
         endedAt: host.now(),
-        lastCostUsd: result.lastCostUsd
+        lastCostUsd: result.lastCostUsd,
+        lastTokenTotal: result.lastTokenTotal,
+        ownerToken
       });
   return {
     value: "done",

@@ -10,14 +10,14 @@ import {
   type MarcRuntime
 } from "../mcp/listening-command.js";
 import { daemonUrlFor } from "./config.js";
+import {
+  createDaemonCodexServices,
+  type CodexHostServices
+} from "./codex-host-services.js";
 import { UiEventBus } from "./events.js";
 import { authorized, json, serveStatic, text } from "./http.js";
-import {
-  createRuntimeState,
-  patchDaemonRuntimeState,
-  removeDaemonRuntimeState,
-  writeDaemonRuntimeState
-} from "./lifecycle.js";
+import { patchDaemonRuntimeState } from "./lifecycle.js";
+import { startDaemonProcess } from "./run.js";
 import {
   handleLeaseRequest,
   installAutoIdleShutdown,
@@ -41,7 +41,7 @@ import {
   type SupervisionService
 } from "./supervision-service.js";
 import type { TurnRunner } from "./supervision-turn-runner.js";
-import { wireSupervision } from "./supervision-wiring.js";
+import { judgmentChangeOf, wireSupervision } from "./supervision-wiring.js";
 import { processesOf, type ProcessTablePort } from "./process-table-os.js";
 import {
   closedThreadChecker,
@@ -70,6 +70,8 @@ export type DaemonServerDependencies = {
   processes?: ProcessTablePort;
   /** The supervisor's runner, clock and ids. Production launches nothing yet; tests pass a fake runner. */
   supervision?: Partial<SupervisionOptions>;
+  /** The Codex host services. Production builds them; a test passes its own to reach the registry. */
+  codexHosts?: CodexHostServices;
 };
 
 const DEFAULT_DAEMON_DEPENDENCIES: DaemonServerDependencies = {
@@ -85,6 +87,8 @@ export type DaemonServer = http.Server & {
   threads: ThreadStore;
   /** The turn runner, so a test can start a held turn after it changed the state the second pass reads. */
   turnRunner: TurnRunner;
+  /** The Codex host services: the registry of hosts, the controller and the usage ledger. */
+  codexHosts: CodexHostServices;
 };
 
 export async function createDaemonServer(
@@ -92,6 +96,8 @@ export async function createDaemonServer(
   dependencies: DaemonServerDependencies = DEFAULT_DAEMON_DEPENDENCIES
 ): Promise<DaemonServer> {
   const store = await DaemonStore.open(config.dataDir);
+  const codexHosts =
+    dependencies.codexHosts ?? createDaemonCodexServices(config.dataDir);
   const leases = new Map<string, DaemonLease>();
   const stateDeps: ThreadStoreDependencies = {
     writeAtomic:
@@ -113,19 +119,27 @@ export async function createDaemonServer(
     changed: (workspaceId, threadId) =>
       events.workspaceChanged(workspaceId, threadId)
   });
+  // The hosts read the supervisor's permissions when a link opens, so they bind here, after the supervisor exists.
+  codexHosts.bindApprovals(supervisionOptions, () => store.listWorkspaces());
   const activation: ActivationServices = {
     threads,
     workspaces,
     ledger: createActivationLedger({ threads, workspaces }, stateDeps.now),
-    supervision: supervisionOptions
+    supervision: supervisionOptions,
+    readRegistry: (scope) => sessions.registry.read(scope)
   };
   const sessions: SessionServices = {
+    codexCopy: codexHosts.copy,
+    hosted: codexHosts,
     registry: createSessionRegistry(
       config.dataDir,
       dependencies.registry,
       threads
     ),
-    presence: createSessionPresence(dependencies.presence),
+    presence: createSessionPresence({
+      readProcesses: () => processesOf(dependencies.processes).list(),
+      ...dependencies.presence
+    }),
     leases,
     dataDir: config.dataDir,
     daemonUrl: () =>
@@ -149,7 +163,7 @@ export async function createDaemonServer(
 
   function trackActivity(): void {
     lastActivityAt = new Date().toISOString();
-    void syncRuntimeState();
+    void syncRuntimeState().catch(() => undefined);
   }
 
   function trackExternalActivity(): void {
@@ -164,16 +178,15 @@ export async function createDaemonServer(
     options: supervisionOptions,
     listWorkspaces: () => store.listWorkspaces(),
     notify: (workspace, threadId) =>
-      events.send("workspace-changed", {
-        workspaceId: workspace.id,
-        threadId,
-        at: new Date().toISOString()
-      })
+      events.workspaceChanged(workspace.id, threadId)
   });
   events.onThreadFolderChange((workspace, threadId) => {
     forgetIfClosed(store, threads, workspace, threadId).catch(() => undefined);
     supervision.onThreadChange(workspace, threadId);
   });
+  codexHosts.bindChannels((workspaceKey) =>
+    supervision.onChannelChange(workspaceKey)
+  );
   await sessions.registry.prepare();
   await removeClosedThreads(await store.listWorkspaces(), threads);
   for (const workspace of await store.listWorkspaces()) {
@@ -261,13 +274,15 @@ export async function createDaemonServer(
 
       const handled = await handleDaemonRoute({
         events,
+        onJudgmentChange: judgmentChangeOf(supervision, activation),
         memoryRecall: dependencies.memoryRecall,
         request,
         response,
         activation,
         sessions,
         store,
-        url
+        url,
+        codexHosts
       });
       if (handled) return;
 
@@ -295,6 +310,8 @@ export async function createDaemonServer(
     events.close();
     void disposeMemoryProviders().catch(() => undefined);
   });
+  codexHosts.bindOwners(sessions, () => store.listWorkspaces());
+  codexHosts.attach(server);
   return Object.assign(server, {
     drainBackground: async () => {
       await events.idle();
@@ -302,7 +319,8 @@ export async function createDaemonServer(
     },
     supervision,
     threads,
-    turnRunner
+    turnRunner,
+    codexHosts
   });
 }
 
@@ -315,16 +333,5 @@ function listeningPort(server: http.Server, configured: number): number {
 
 export async function runDaemon(config: DaemonConfig): Promise<http.Server> {
   const server = await createDaemonServer(config);
-  await new Promise<void>((resolve) =>
-    server.listen(config.port, config.host, resolve)
-  );
-  if (config.mode === "detached") {
-    await writeDaemonRuntimeState(await createRuntimeState(config));
-    server.on("close", () => {
-      void removeDaemonRuntimeState(config.dataDir);
-    });
-  }
-  console.log(`mARC daemon listening on http://${config.host}:${config.port}`);
-  console.log(`Token: ${config.token}`);
-  return server;
+  return startDaemonProcess(server, config);
 }

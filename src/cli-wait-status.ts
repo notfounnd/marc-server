@@ -1,6 +1,10 @@
 import type { ReservationReply, WaitOutcome } from "./core/thread-wait.js";
 
-export type WaitStatus = WaitOutcome["status"] | "already_waiting";
+export type WaitStatus =
+  | WaitOutcome["status"]
+  | "already_waiting"
+  | "supervised_turn"
+  | "codex_listening_policy_off";
 
 /** Exit code per status. The same table drives the `exitCode` field of the JSON line. */
 export const EXIT_CODES: Record<WaitStatus, number> = {
@@ -13,6 +17,8 @@ export const EXIT_CODES: Record<WaitStatus, number> = {
   timeout: 7,
   activation_refused: 8,
   daemon_unavailable: 9,
+  supervised_turn: 10,
+  codex_listening_policy_off: 11,
   interrupted: 130
 };
 
@@ -46,7 +52,11 @@ export const NEXT_STEP: Record<WaitStatus, NextText> = {
   activation_refused: (input, reference) =>
     `The activation in ${reference} was refused (${reasonsOf(input.reservations)}). Do not re-arm this wait. Tell the human, who decides what happens next. This wait is not a mention to act on.`,
   daemon_unavailable: (input, reference) =>
-    `The activation daemon needed by ${reference} is unavailable (${input.error}). Tell the human, and do not re-arm the wait until they ask.`,
+    `The activation daemon needed by ${reference} could not be reached at the first contact of this wait, or it stayed unavailable without interruption for the daemon window after that contact (${input.error}). Tell the human, and do not re-arm the wait until they ask.`,
+  supervised_turn: () =>
+    "This turn was started by the mARC daemon and runs once, so no wait was armed.",
+  codex_listening_policy_off: () =>
+    "Mentions wake Codex only with the thread activation policy on. Do not arm a wait for this thread; tell the human in one line.",
   interrupted: (_input, reference) =>
     `The wait for ${reference} was interrupted. Do not re-arm it unless the human asks.`
 };

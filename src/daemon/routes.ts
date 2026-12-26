@@ -31,17 +31,20 @@ import {
 import { SESSION_ROUTES, type SessionServices } from "./session-routes.js";
 import { STATE_ROUTES, type ActivationServices } from "./state-routes.js";
 import type { DaemonStore } from "./store.js";
+import type { CodexHostServices } from "./codex-host-services.js";
 import { postWorkspaceThreadCreation } from "./thread-routes.js";
 
 type RouteContext = {
   activation: ActivationServices;
   events: UiEventBus;
   memoryRecall: typeof recallMemory;
+  onJudgmentChange: (ws: WorkspaceInfo, threadId?: string) => Promise<void>;
   request: http.IncomingMessage;
   response: http.ServerResponse;
   sessions: SessionServices;
   store: DaemonStore;
   url: URL;
+  codexHosts: CodexHostServices;
 };
 
 type RouteMatch = RegExpExecArray;

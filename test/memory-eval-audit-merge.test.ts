@@ -134,15 +134,12 @@ function withJudgment(
   threadId: string,
   value: RelevanceGrade
 ): EvalDataset {
+  const JUDGMENT = { [caseId]: { [threadId]: value } };
   return {
     ...source,
-    cases: source.cases.map((evalCase) =>
-      evalCase.id === caseId
-        ? {
-            ...evalCase,
-            judgments: { ...evalCase.judgments, [threadId]: value }
-          }
-        : evalCase
-    )
+    cases: source.cases.map((evalCase) => ({
+      ...evalCase,
+      judgments: { ...evalCase.judgments, ...JUDGMENT[evalCase.id] }
+    }))
   };
 }

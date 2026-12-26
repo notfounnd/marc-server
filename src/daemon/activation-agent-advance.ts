@@ -18,6 +18,7 @@ import {
 import type { ObservedIdentity, ResolvedIdentity } from "./presence.js";
 import type { SessionServices } from "./session-routes.js";
 import type { RegistryView } from "./session-registry.js";
+import type { ThreadScope } from "./thread-store.js";
 import { probeFor } from "./session-views.js";
 import { reasonOf } from "./activation-ledger.js";
 import {
@@ -39,7 +40,8 @@ import type { ThreadFile, ThreadStep, ThreadUpdate } from "./thread-store.js";
  */
 export type IdentityDeps = {
   resolve(identity: ObservedIdentity): Promise<ResolvedIdentity>;
-  read(): Promise<RegistryView>;
+  /** The registry of one thread, so a lost file in another thread does not decide this identity. */
+  read(scope: ThreadScope): Promise<RegistryView>;
   probe(binding: SessionBinding): Promise<SlotState>;
 };
 
@@ -87,14 +89,16 @@ export function identityDepsOf(
 ): IdentityDeps {
   return {
     resolve: (identity) => sessions.presence.resolveIdentity(identity),
-    read: () => sessions.registry.read(),
+    read: (scope) => sessions.registry.read(scope),
     probe: probeFor(sessions, workspace)
   };
 }
 
 /**
  * The identity the MCP sent is the live session of this slot: the process at the client's pid carries
- * a verified start time, it owns the slot, and the slot is online. Anything else is not verified.
+ * a verified start time, it owns the slot, and the slot is online. Anything else is not verified. A Codex
+ * slot counts as online for this only through a fresh identified call, so a resume process, a listener or
+ * a running turn never verifies an identity.
  */
 export async function verifyIdentityIn(
   deps: IdentityDeps,
@@ -105,7 +109,7 @@ export async function verifyIdentityIn(
 ): Promise<boolean> {
   if (identity === undefined) return false;
   const resolved = await deps.resolve(identity);
-  const registry = await deps.read();
+  const registry = await deps.read({ workspaceId: workspace.id, threadId });
   if (registry.status === "invalid") return false;
   const key = slotKey({
     workspaceId: workspace.id,
@@ -116,7 +120,14 @@ export async function verifyIdentityIn(
   if (binding === undefined) return false;
   if (!isSameInstance(binding, resolved)) return false;
   const state = await deps.probe(binding);
-  return state.state === "online";
+  return provesIdentity(binding, state);
+}
+
+/** The online reasons that verify an identity. A Codex slot accepts only its fresh identified call. */
+function provesIdentity(binding: SessionBinding, state: SlotState): boolean {
+  if (state.state !== "online") return false;
+  if (binding.client !== "codex") return true;
+  return state.details.reason === "identified_call_fresh";
 }
 
 /**

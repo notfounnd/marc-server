@@ -1,5 +1,8 @@
 import { clientOf } from "../core/agent-launch.js";
-import { adapterFor, type ClientAdapter } from "../core/client-adapters.js";
+import {
+  adapterFor,
+  type SupervisionAdapter
+} from "../core/client-adapters.js";
 import type {
   SupervisionRecord,
   SupervisionTurn
@@ -98,6 +101,7 @@ async function recheckStep(
         workspaceRoot: workspace.rootPath,
         slot,
         lastCostUsd: binding?.lastCostUsd,
+        lastTokenTotal: binding?.lastTokenTotal,
         cursor: cursorOf(facts.messages, record.recipient)
       }
     }
@@ -114,6 +118,7 @@ type LaunchBase = Omit<
   | "workspaceRoot"
   | "slot"
   | "lastCostUsd"
+  | "lastTokenTotal"
   | "cursor"
 >;
 
@@ -224,9 +229,9 @@ function fingerprintOf(
   });
 }
 
-function adapterOf(
+export function adapterOf(
   profile: AgentProfileSummary | undefined
-): ClientAdapter | undefined {
+): SupervisionAdapter | undefined {
   if (profile === undefined) return undefined;
   return adapterFor(clientOf(profile));
 }
@@ -235,7 +240,7 @@ function adapterOf(
  * The recipient's own last message in the thread, read when the turn is approved again. A turn reads the
  * thread after it, so it only reads what came since, not the whole thread. Undefined when it posted none.
  */
-function cursorOf(
+export function cursorOf(
   messages: ChatMessage[],
   recipient: string
 ): string | undefined {
@@ -243,7 +248,7 @@ function cursorOf(
   return own[own.length - 1]?.id;
 }
 
-function authorOf(messages: ChatMessage[], messageId: string): string {
+export function authorOf(messages: ChatMessage[], messageId: string): string {
   return (
     messages.find((message) => message.id === messageId)?.agentId ?? "unknown"
   );

@@ -1,7 +1,10 @@
-import { marcDir } from "../core/paths.js";
+import type { HostedListeningPort } from "../core/codex-host-listening.js";
+import { listeningOf } from "./listener-verify.js";
+import { codexSourcesOf, deriveStateOf } from "./presence-codex.js";
+
+export { deriveStateOf };
 import type { ProcessTablePort } from "./process-table-os.js";
 import {
-  deriveSlotState,
   slotKey,
   type PresenceSources,
   type BindingConflict,
@@ -25,8 +28,10 @@ import { listAgentProfiles, readThread } from "../core/workspace.js";
 import type { SessionPresence } from "./presence.js";
 import type { RegistryView } from "./session-file.js";
 import type { SessionProbe, SessionRegistry } from "./session-registry.js";
-import type { ThreadScope } from "./thread-store.js";
+import type { CodexCopyMode, CodexCopyPort } from "./codex-host-copy.js";
+import type { ThreadFile, ThreadScope } from "./thread-store.js";
 import { launchPart } from "./session-launch.js";
+import { queueOverlayOf } from "./session-queue-overlay.js";
 
 export { openCommandFor } from "./session-launch.js";
 
@@ -49,13 +54,20 @@ export type SessionServices = {
   isClosed?: (scope: ThreadScope) => Promise<boolean>;
   /** The process table the waiter's identity and the turns' liveness read. Absent means the operating system's. */
   processes?: ProcessTablePort;
+  /** The Codex Copy of the shared server: its mode for the view, and the remote line the click asks for. */
+  codexCopy?: CodexCopyPort;
+  /** The hosted channel and generation of Codex sessions, read by the listening judgment. Absent means none. */
+  hosted?: HostedListeningPort;
 };
 
 /** What the open command needs from the services, so it can be built without a registry. */
 export type OpenServices = Pick<
   SessionServices,
   "dataDir" | "daemonUrl" | "marcRuntime"
->;
+> & {
+  /** The copy mode of Codex slots in this view. Absent means the variant that runs without the shared server. */
+  codexCopyMode?: CodexCopyMode;
+};
 
 type BindingSummary = {
   origin: SessionBinding["origin"];
@@ -86,15 +98,20 @@ export type SlotView = {
    * Absent for a client that is not supported, so no path starts that session.
    */
   openCommand?: MarcCommand;
-  /** The native Claude command the UI copies. Only an ended or an unbound slot has one. */
+  /** The native command the UI copies: Claude's for an ended or unbound slot, Codex's for an ended one. */
   copyCommand?: { text: string };
-  /** Why Copy is disabled by the client rather than the state. Only unsupported_client today. */
-  copyBlockedReason?: "unsupported_client";
+  /** The remote Copy of a Codex slot: the `marc codex-open` line that the click copies, ready to run from any folder. */
+  copyRemote?: MarcCommand;
+  /** Why Copy is disabled by the client rather than the state: an unknown client, or a Codex id not named yet. */
+  copyBlockedReason?: "unsupported_client" | "native_session_pending";
 };
 
 type SlotViewInput = {
   profile: AgentProfileSummary;
+  /** The probe reading: what Copy and the launch part read. */
   state: SlotState;
+  /** The state the view shows when the codex queue overlay applies. Absent means the probe is shown. */
+  shown?: SlotState;
   sources: PresenceSources;
   posted: boolean;
   binding?: SessionBinding;
@@ -110,13 +127,19 @@ export async function buildThreadSessionsView(
   const thread = await readThread(workspace.rootPath, threadId);
   const messages: ChatMessage[] = thread.messages ?? [];
   const profiles = await listAgentProfiles(workspace.rootPath);
+  const copyMode =
+    (await services.codexCopy?.mode(workspace.rootPath)) ?? "no-daemon";
   const registry = await services.registry.read({
     workspaceId: workspace.id,
     threadId
   });
   // One view reads the runtime once, so the PATH scan is not repeated for every slot.
   const runtime = services.marcRuntime();
-  const viewServices = { ...services, marcRuntime: () => runtime };
+  const viewServices = {
+    ...services,
+    marcRuntime: () => runtime,
+    codexCopyMode: copyMode
+  };
   const entries = await Promise.all(
     profiles
       .filter((profile) => profile.role !== "user")
@@ -176,16 +199,20 @@ async function isThreadClosed(
   return services.isClosed({ workspaceId: workspace.id, threadId });
 }
 
-/** The same derivation serves the GET view and the acquire and observe decisions. */
+/**
+ * The same derivation serves the GET view and the acquire and observe decisions. A caller that holds the
+ * thread's file passes it, so a delegated listening counts in the slot's listening flag as well.
+ */
 export function probeFor(
   services: SessionServices,
-  workspace: WorkspaceInfo
+  workspace: WorkspaceInfo,
+  file?: ThreadFile
 ): SessionProbe {
   return async (binding) =>
-    deriveSlotState(
+    deriveStateOf(
+      services,
       binding,
-      await sourcesFor(services, workspace, binding),
-      services.presence.now()
+      await sourcesFor(services, workspace, binding, file)
     );
 }
 
@@ -225,13 +252,20 @@ async function slotEntry(
     profile: profile.id
   });
   const binding = registry.file.slots[key];
-  const sources = await sourcesFor(services, workspace, binding);
-  const state = deriveSlotState(binding, sources, services.presence.now());
+  const sources = await sourcesFor(services, workspace, binding, registry.file);
+  const probe = await deriveStateOf(services, binding, sources);
+  const shown = await queueOverlayOf(
+    services.presence,
+    workspace,
+    binding,
+    probe
+  );
   return {
     bound: binding !== undefined,
     view: slotView(services, workspace, threadId, {
       profile,
-      state,
+      state: probe,
+      shown,
       sources,
       posted,
       binding
@@ -244,24 +278,29 @@ function hasPosted(messages: readonly ChatMessage[], profile: string): boolean {
   return messages.some((message) => message.agentId === profile);
 }
 
-function slotView(
+/**
+ * One slot's view. The state shown is `shown` when the view overlays the probe, and the probe otherwise. The launch
+ * part reads the probe `state`, so Copy decides from the same reading with or without the overlay.
+ */
+export function slotView(
   services: SessionServices,
   workspace: WorkspaceInfo,
   threadId: string,
   input: SlotViewInput
 ): SlotView {
   const { profile, state, sources, posted, binding } = input;
+  const shown = input.shown ?? state;
   return {
     profile: profile.id,
     role: profile.role,
-    state: state.state,
-    details: state.details,
+    state: shown.state,
+    details: shown.details,
     sources: {
       agents: sources.agents.status,
       mcpLease: sources.mcpLeases.some(
         (lease) => lease.nativeSessionId === binding?.nativeSessionId
       ),
-      listening: state.details.listening
+      listening: shown.details.listening
     },
     binding: binding ? summarize(binding) : null,
     profileHasMessages: posted,
@@ -282,34 +321,30 @@ function summarize(binding: SessionBinding): BindingSummary {
   };
 }
 
+/**
+ * The presence sources of a slot. A Codex slot is judged by the host table, its leases, its hosted side and a verified
+ * delegated listener. Its own wait lock does not count, because the lock names no owner instance. A Claude slot keeps
+ * its listing and its own listening, and the Claude rules never read the host table.
+ */
 async function sourcesFor(
   services: SessionServices,
   workspace: WorkspaceInfo,
-  binding?: SessionBinding
+  binding?: SessionBinding,
+  file?: ThreadFile
 ): Promise<PresenceSources> {
-  const listening = await listeningFor(services, workspace, binding);
-  return {
+  const base = {
     hostId: services.presence.hostId,
     agents: await services.presence.agents(),
     mcpLeases: services.presence.mcpLeases(
       services.leases.values(),
       workspace.id
-    ),
-    listening
+    )
   };
-}
-
-async function listeningFor(
-  services: SessionServices,
-  workspace: WorkspaceInfo,
-  binding?: SessionBinding
-): Promise<boolean> {
-  if (!binding) return false;
-  return services.presence.listening(
-    marcDir(workspace.rootPath),
-    binding.threadId,
-    binding.nativeSessionId
-  );
+  if (binding?.client !== "codex") {
+    const listening = await listeningOf(services, workspace, binding, file);
+    return { ...base, listening };
+  }
+  return codexSourcesOf(services, workspace, binding, file, base);
 }
 
 function byBoundFirst(left: SlotEntry, right: SlotEntry): number {

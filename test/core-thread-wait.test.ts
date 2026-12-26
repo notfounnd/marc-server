@@ -7,6 +7,7 @@ import {
   type WaitOptions,
   type WaitSnapshot
 } from "../src/core/thread-wait.js";
+import { waitUntil } from "./wait-until.js";
 
 const PROFILE = "claude-dev";
 const CURSOR_ID = "msg_cursor";
@@ -45,9 +46,13 @@ class FakeThread {
     );
   }
 
+  /** The order of the reads: each read logs its start, and its end once its awaited gate has passed. */
+  readLog: string[] = [];
   async readSnapshot(): Promise<WaitSnapshot> {
     this.reads += 1;
+    this.readLog.push("start");
     await this.readGate;
+    this.readLog.push("end");
     return { messages: [...this.messages], closed: this.closed };
   }
 
@@ -100,9 +105,6 @@ class ManualTimers {
   }
 }
 
-const flush = (): Promise<void> =>
-  new Promise((resolve) => setImmediate(resolve));
-
 function harness(thread: FakeThread): {
   deps: WaitDeps;
   timers: ManualTimers;
@@ -131,6 +133,27 @@ function harness(thread: FakeThread): {
   };
 }
 
+/** Waits until a started wait has its watcher, so the test can act on it. */
+function watching(thread: FakeThread): Promise<void> {
+  return waitUntil(() => thread.watchers.length > 0, {
+    timeoutMs: 5_000,
+    intervalMs: 5,
+    describe: () => "The wait's watcher"
+  });
+}
+
+/** Waits until a started wait has its watcher and a timer in place, so the test can fire them. */
+function armed(thread: FakeThread, timers: ManualTimers): Promise<void> {
+  return waitUntil(
+    () => thread.watchers.length > 0 && timers.active().length > 0,
+    {
+      timeoutMs: 5_000,
+      intervalMs: 5,
+      describe: () => "The wait's watcher and timer"
+    }
+  );
+}
+
 test("a message written between starting the watcher and the first read is not lost", async () => {
   const thread = new FakeThread();
   const { deps, options, timers } = harness(thread);
@@ -157,7 +180,7 @@ test("a silent watcher is covered by the periodic poll", async () => {
   const thread = new FakeThread();
   const { deps, options, timers } = harness(thread);
   const pending = waitForMention(options, deps);
-  await flush();
+  await armed(thread, timers);
 
   thread.append("msg_2", MENTION_BODY);
   timers.fire(POLL_MS);
@@ -172,7 +195,7 @@ test("a watcher event reconciles without waiting for the poll", async () => {
   const thread = new FakeThread();
   const { deps, options } = harness(thread);
   const pending = waitForMention(options, deps);
-  await flush();
+  await watching(thread);
 
   thread.append("msg_2", MENTION_BODY);
   thread.emit();
@@ -185,7 +208,7 @@ test("the deadline ends the wait as timeout and closes the watcher and timers", 
   const thread = new FakeThread();
   const { deps, options, timers } = harness(thread);
   const pending = waitForMention(options, deps);
-  await flush();
+  await armed(thread, timers);
 
   timers.fire(TIMEOUT_MS);
   const outcome = await pending;
@@ -199,7 +222,7 @@ test("an abort ends the wait as interrupted and releases the watcher and timers"
   const thread = new FakeThread();
   const { deps, options, timers, controller } = harness(thread);
   const pending = waitForMention(options, deps);
-  await flush();
+  await armed(thread, timers);
 
   controller.abort();
   const outcome = await pending;
@@ -224,7 +247,7 @@ test("a thread that closes during the wait ends it as thread_closed", async () =
   const thread = new FakeThread();
   const { deps, options, timers } = harness(thread);
   const pending = waitForMention(options, deps);
-  await flush();
+  await armed(thread, timers);
 
   thread.closed = true;
   timers.fire(POLL_MS);
@@ -257,16 +280,27 @@ test("reconciliations never overlap: ticks during a slow read run once after it"
   });
   const { deps, options, timers } = harness(thread);
   const pending = waitForMention(options, deps);
-  await flush();
+  await armed(thread, timers);
 
+  // The first read is held by the test. The poll and the change both ask for a reconcile now: the poll re-arms itself
+  // before it asks, so its re-arm proves it ran, and the reconcile it asked for must queue, not read.
   timers.fire(POLL_MS);
   thread.emit();
-  await flush();
+  assert.equal(
+    timers.active().some((timer) => timer.delayMs === POLL_MS),
+    true,
+    "the poll ran and re-armed itself"
+  );
   assert.equal(thread.reads, 1, "no second read while the first is pending");
+  assert.deepEqual(thread.readLog, ["start"], "the first read has not ended");
 
   thread.readGate = undefined;
   release();
-  await flush();
+  await waitUntil(() => thread.reads === 2, {
+    timeoutMs: 5_000,
+    intervalMs: 5,
+    describe: () => "The queued tick's read"
+  });
   assert.equal(
     thread.reads,
     2,
@@ -278,4 +312,9 @@ test("reconciliations never overlap: ticks during a slow read run once after it"
   const outcome = await pending;
 
   assert.equal(outcome.status, "mention");
+  // Every read started only after the one before it ended: the queued tick waited for the awaited read.
+  assert.deepEqual(
+    thread.readLog,
+    Array.from({ length: thread.reads }, () => ["start", "end"]).flat()
+  );
 });

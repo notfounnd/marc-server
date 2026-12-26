@@ -38,7 +38,7 @@ const OPERATIONAL_CUSTOM_RULES_GUIDE = [
   "- Use `Severity` with `critical`, `warning`, or `suggestion`."
 ];
 const WORKSPACE_MAINTENANCE_GUIDE = [
-  "- Run `workspace_update_recommendations` before starting work on a thread.",
+  "- Run `workspace_update_recommendations` once per session, when you start work on a thread; later turns and mentions on the same thread do not repeat it.",
   "- Refreshing recommendations does not establish or restore bootstrap context; use `workspace_bootstrap` at session start or when context is missing, stale, or uncertain."
 ];
 const CONVERSATION_RULES_GUIDE = [
@@ -46,7 +46,8 @@ const CONVERSATION_RULES_GUIDE = [
   "- Follow the current workspace contract for composing shared Markdown across messages, artifacts, and summaries.",
   "- Publish material decisions, discoveries, risks, blockers, results, and consolidated deliveries or genuine handoffs; avoid routine read acknowledgments and iteration-by-iteration status updates.",
   "- Use Markdown for human-readable knowledge and coordination records; preserve structured workspace formats such as JSON.",
-  "- Prefer creating a new thread for a new task."
+  "- Prefer creating a new thread for a new task.",
+  "- Before you reply to a mention, check whether your reply to it is already in the thread; answer each mention once."
 ];
 const WORKSPACE_SKILL_PATH = ".agents/skills/marc-ops/SKILL.md";
 

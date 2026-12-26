@@ -37,6 +37,7 @@ const UNKNOWN: SlotState = {
   }
 };
 const RESOLVED: ResolvedIdentity = {
+  client: "claude-code",
   nativeSessionId: "native-1",
   clientPid: 100,
   clientStartedAt: 5,

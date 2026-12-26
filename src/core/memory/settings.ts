@@ -12,6 +12,11 @@ import type {
   WorkspaceSettings,
   WorkspaceSettingsInput
 } from "../types.js";
+import {
+  codexCopyModeOf,
+  codexSectionToWrite,
+  DEFAULT_CODEX_COPY_MODE
+} from "../codex-copy-mode.js";
 import { SETTINGS_FILE } from "../workspace-settings-file.js";
 import {
   withWorkspaceWriteLock,
@@ -29,7 +34,8 @@ const DEFAULT_SETTINGS: WorkspaceSettings = {
     documentSources: []
   },
   activation: { cyclesPerStage: DEFAULT_CYCLES_PER_STAGE },
-  listening: { defaultOn: false }
+  listening: { defaultOn: false },
+  codex: { copyMode: DEFAULT_CODEX_COPY_MODE }
 };
 
 type WorkspaceSettingsFile = Partial<{
@@ -40,6 +46,7 @@ type WorkspaceSettingsFile = Partial<{
   }>;
   activation: unknown;
   listening: unknown;
+  codex: unknown;
 }>;
 
 export function isMemoryEmbeddingBatchSize(value: unknown): value is number {
@@ -76,10 +83,14 @@ export async function updateWorkspaceSettingsInWorkspace(
   const activation = activationToWrite(raw, input);
   const kept = await readRawListeningInWorkspace(info);
   const listening = listeningToWrite(kept, input, next);
+  const codex = codexSectionToWrite(
+    await readSettingsContent(info),
+    input.codex
+  );
   await withWorkspaceWriteLock(info.marcPath, "workspace-settings", () =>
     writeFileAtomically(
       workspaceSettingsPath(info),
-      renderSettings(next, activation, listening)
+      renderSettings(next, activation, listening, codex)
     )
   );
   return next;
@@ -160,7 +171,8 @@ function mergeWorkspaceSettings(
       documentSources: current.memory.documentSources
     },
     activation: { cyclesPerStage: nextCyclesPerStage(current, input) },
-    listening: { defaultOn: nextListeningDefaultOn(current, input) }
+    listening: { defaultOn: nextListeningDefaultOn(current, input) },
+    codex: { copyMode: input.codex?.copyMode ?? current.codex.copyMode }
   };
 }
 
@@ -209,12 +221,14 @@ async function readSettingsContent(
 function renderSettings(
   settings: WorkspaceSettings,
   activation: unknown,
-  listening: unknown
+  listening: unknown,
+  codex: unknown
 ): string {
   const document = {
     memory: settings.memory,
     ...(activation === undefined ? {} : { activation }),
-    ...(listening === undefined ? {} : { listening })
+    ...(listening === undefined ? {} : { listening }),
+    ...(codex === undefined ? {} : { codex })
   };
   return `${JSON.stringify(document, null, 2)}\n`;
 }
@@ -235,7 +249,8 @@ function normalizeWorkspaceSettings(value: unknown): WorkspaceSettings {
       documentSources: normalizeDocumentSources(memory.documentSources)
     },
     activation: { cyclesPerStage: cyclesOf(input.activation) },
-    listening: listeningOf(input.listening)
+    listening: listeningOf(input.listening),
+    codex: { copyMode: codexCopyModeOf(input.codex) }
   };
 }
 
@@ -267,7 +282,8 @@ function defaultSettings(): WorkspaceSettings {
       documentSources: []
     },
     activation: { cyclesPerStage: DEFAULT_CYCLES_PER_STAGE },
-    listening: { defaultOn: DEFAULT_SETTINGS.listening.defaultOn }
+    listening: { defaultOn: DEFAULT_SETTINGS.listening.defaultOn },
+    codex: { copyMode: DEFAULT_SETTINGS.codex.copyMode }
   };
 }
 

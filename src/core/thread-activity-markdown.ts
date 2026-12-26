@@ -52,13 +52,24 @@ export type ActivityLeadChange = Pick<LeadChange, "at" | "from" | "to">;
 
 /**
  * The supervisor's counts for the thread: turns it started, cards that failed, cards that expired, and the
- * estimated cost of its turns at API prices. The cost is an estimate, not a charge to the subscription.
+ * estimated cost of its Claude turns at API prices. The cost is an estimate, not a charge to the subscription.
+ * The tokens of the Codex turns are a separate count: they are never added to the cost. Absent when no
+ * Codex turn had its count read.
  */
 export type ActivitySupervision = {
   activations: number;
   failures: number;
   expired: number;
   costUsd: number;
+  /** Hosted Codex turns that reached done. Absent means none, as the tokens are. */
+  hostedDeliveries?: number;
+  tokens?: TokenCount;
+};
+
+/** Tokens of a turn or of a thread: the total is input plus output, and cached is the part of input served from cache. */
+export type TokenCount = {
+  total: number;
+  cached: number;
 };
 
 export type ThreadActivitySnapshot = {
@@ -129,7 +140,23 @@ function supervisionTotal(counts: ActivitySupervision | undefined): number {
 function supervisionLines(counts: ActivitySupervision | undefined): string[] {
   if (supervisionTotal(counts) === 0 || counts === undefined) return [];
   return [
-    `Supervisor: ${counts.activations} activation(s), ${counts.failures} failure(s), ${counts.expired} expired card(s), estimated cost at API prices USD ${counts.costUsd.toFixed(4)}.`
+    `Supervisor: ${counts.activations} activation(s), ${counts.failures} failure(s), ${counts.expired} expired card(s), estimated cost at API prices USD ${counts.costUsd.toFixed(4)}.`,
+    ...hostedLines(counts.hostedDeliveries),
+    ...tokenLines(counts.tokens)
+  ];
+}
+
+/** The hosted deliveries on their own line. Nothing when none reached done. */
+function hostedLines(deliveries: number | undefined): string[] {
+  if (!deliveries) return [];
+  return [`Hosted deliveries: ${deliveries}.`];
+}
+
+/** The Codex tokens on their own line, never added to the dollars. Nothing when no Codex turn was counted. */
+function tokenLines(tokens: TokenCount | undefined): string[] {
+  if (tokens === undefined) return [];
+  return [
+    `Supervisor tokens (Codex, not dollars): ${tokens.total} total, of which ${tokens.cached} cached.`
   ];
 }
 

@@ -12,13 +12,13 @@ import type { PolicyView } from "../core/activation-policy-store.js";
 import { readRawActivityInWorkspace } from "../core/memory/settings.js";
 import type { WorkspaceInfo } from "../core/types.js";
 import {
-  activityAfterSave,
   judgeActivation,
   pinOf,
   stageForSave,
   type StageMappingChoice
 } from "./activation-activity.js";
 import type { WorkspaceFile } from "./activation-file.js";
+import { disableThreadIn, fileAfterSave } from "./activation-enable-mark.js";
 import { recoverIn } from "./activation-recovery.js";
 import {
   turnTimeoutStateIn,
@@ -82,12 +82,18 @@ export type ActivationLedger = {
     workspace: WorkspaceInfo,
     turnTimeoutMinutes: number
   ): Promise<{ decision: "authorized" } | LedgerRefusal>;
-  /** Pins the revision, the content hash and the fixed stage of a saved policy, in the thread's queue. */
+  /**
+   * Pins the revision, the content hash and the fixed stage of a saved policy, in the thread's queue. The
+   * workspace is read for the enable mark when the policy is switched on, and the daemon always passes it.
+   */
   authorize(
     scope: ThreadScope,
     policy: ActivationPolicy,
-    confirmed?: StageMappingChoice
+    confirmed?: StageMappingChoice,
+    workspace?: WorkspaceInfo
   ): Promise<AuthorizeOutcome>;
+  /** Records that the policy is off in the thread's file: only its flag changes, and nothing else moves. */
+  disable(scope: ThreadScope): Promise<void>;
   /**
    * Compares the stored pin with the policy on disk and the cycles authorization. Any difference is
    * not ready. The floor is derived from the stamped messages by the caller; it defaults to none.
@@ -118,8 +124,9 @@ export function createActivationLedger(
       turnTimeoutStateIn(stores.workspaces, workspace),
     authorizeTurnTimeout: (workspace, minutes) =>
       authorizeTurnTimeoutIn(stores, now, workspace, minutes),
-    authorize: (scope, policy, confirmed) =>
-      authorizeIn(stores.threads, scope, policy, confirmed),
+    authorize: (scope, policy, confirmed, workspace) =>
+      authorizeIn(stores, now, scope, policy, confirmed, workspace),
+    disable: (scope) => disableThreadIn(stores.threads, scope),
     threadState: (scope, policy, cycles, floor) =>
       threadStateIn(stores.threads, scope, policy, cycles, floor),
     recover: (workspace) => recoverIn(stores, now, workspace)
@@ -291,23 +298,30 @@ async function authorizeTurnTimeoutIn(
 }
 
 async function authorizeIn(
-  threads: ThreadStore,
+  stores: LedgerStores,
+  now: () => string,
   scope: ThreadScope,
   policy: ActivationPolicy,
-  confirmed: StageMappingChoice | undefined
+  confirmed: StageMappingChoice | undefined,
+  workspace: WorkspaceInfo | undefined
 ): Promise<AuthorizeOutcome> {
   const pin = pinOf(policy);
-  const result = await threads.update<AuthorizeOutcome>(scope, (file) => {
-    const decision = stageForSave(file.activation, confirmed);
-    if (decision.decision === "mapping_required") return { value: decision };
-    return {
-      value: { decision: "authorized" },
-      file: {
-        ...file,
-        activation: activityAfterSave(file.activation, pin, decision.stage)
-      }
-    };
-  });
+  const result = await stores.threads.update<AuthorizeOutcome>(
+    scope,
+    async (file) => {
+      const decision = stageForSave(file.activation, confirmed);
+      if (decision.decision === "mapping_required") return { value: decision };
+      const saved = await fileAfterSave({
+        file,
+        threadId: scope.threadId,
+        pin,
+        stage: decision.stage,
+        now: now(),
+        workspace
+      });
+      return { value: { decision: "authorized" }, file: saved };
+    }
+  );
   if (result.status === "invalid") return refusal(reasonOf(result.reason));
   if (result.status === "closed") return refusal("thread_closed");
   return result.value;

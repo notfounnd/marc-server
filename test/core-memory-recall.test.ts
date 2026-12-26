@@ -171,9 +171,13 @@ test("recall rejects depth 3 with the layer explanation", async () => {
 test("recall ranks reranker relevance above the retriever neighbor order", async () => {
   const info = await tempWorkspace();
   const provider = new FakeEmbeddingProvider();
+  const scores: Record<string, number> = {
+    "Title: Neo-brutalism UI": 0.95,
+    "Title: Generic UI": 0.6
+  };
   const reranker = new FakeRerankingProvider((_query, documents) =>
-    documents.map((document) =>
-      document.includes("Neo-brutalism") ? 0.95 : 0.6
+    documents.map(
+      (document) => scores[document.split("\n")[0] as string] as number
     )
   );
   const store = new ScoreOverrideStore({

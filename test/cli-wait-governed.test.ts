@@ -4,6 +4,7 @@ import fs from "node:fs/promises";
 import path from "node:path";
 import test from "node:test";
 import {
+  type ActivationPolicy,
   policyCandidate,
   validatePolicy
 } from "../src/core/activation-policy.js";
@@ -42,8 +43,12 @@ async function enablePolicy(fx: Fixture): Promise<void> {
   const result = validatePolicy(
     policyCandidate({ enabled: true }, "rev-on", CLOCK_ISO)
   );
-  if (!result.ok) throw new Error("fixture policy is invalid");
-  await writeThreadPolicy(fx.info, fx.threadId, result.policy);
+  assert.ok(result.ok, "fixture policy is invalid");
+  await writeThreadPolicy(
+    fx.info,
+    fx.threadId,
+    (result as { ok: true; policy: ActivationPolicy }).policy
+  );
 }
 
 test("a governed mention whose author is not a registered architect is refused by the daemon: exit 8 with its reason", async (t) => {

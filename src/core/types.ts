@@ -1,3 +1,5 @@
+import type { ClientName } from "./client-identity.js";
+
 export type WorkspaceInfo = {
   id: string;
   name: string;
@@ -301,11 +303,13 @@ export type DaemonLease = {
   lastSeenAt: string;
   expiresAt: string;
   nativeSessionId?: string;
-  client?: "claude-code";
+  client?: ClientName;
   pid?: number;
   ppid?: number;
   hostId?: string;
   identifiedAt?: string;
+  /** The last identified call of this session, which sets a Codex lease's expiry. */
+  lastCallAt?: string;
 };
 
 export type DaemonRuntimeState = {

@@ -29,6 +29,11 @@ export type ReservationRecord = {
   reason?: string;
   /** The identity check that held this record, set only by an identity hold. A grant removes it. */
   identityCheck?: IdentityCheck;
+  /**
+   * Set when a delegated waiter asked for this record. A grant with this mark is checked again at its
+   * stamp and its confirm, so a delegation revoked in between refuses it.
+   */
+  via?: "delegation";
   /** True once a grant happened. A later hold or refusal never erases it. */
   granted: boolean;
   /** Re-deliveries admitted after the first grant. */

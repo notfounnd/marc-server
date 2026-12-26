@@ -58,11 +58,17 @@ export type RegistryDependencies = {
   isClosed?: (scope: ThreadScope) => Promise<boolean>;
 };
 
+/**
+ * The slot to acquire. A Codex profile names its thread only after the App Server answers, so its acquire
+ * carries the run id that the pending placeholder is built from. A Claude profile needs no run id.
+ */
 export type AcquireInput = {
   slot: SlotKey;
   expectedGeneration: number;
   hostId: string;
-};
+  /** The generation of the workspace's Codex host the owner runs under, when the session is hosted. */
+  hostGeneration?: number;
+} & ({ client?: "claude-code" } | { client: "codex"; runId: string });
 
 export type AcquireResult =
   | {
@@ -76,11 +82,27 @@ export type AcquireResult =
 
 export type SessionProbe = (binding: SessionBinding) => Promise<SlotState>;
 
+/** A thread whose registry file cannot be read. It is named with its reason; nothing repairs or removes it. */
+export type InvalidThread = ThreadScope & { reason: string };
+
+/**
+ * The slots of every readable thread, and the threads that cannot be read. One lost or invalid file does not hide the
+ * others. The legacy gate still answers for the whole registry, as `read` does.
+ */
+export type AvailableRegistry =
+  | { status: "ready"; file: RegistryFile; invalid: InvalidThread[] }
+  | { status: "invalid"; reason: string };
+
 export type SessionRegistry = {
-  /** Runs the one-time split of a legacy sessions.json. Operations also wait for it. */
-  prepare(): Promise<void>;
+  /**
+   * Runs the one-time split of a legacy sessions.json and answers its gate. Operations also wait for it, and
+   * a caller that writes slots outside them checks the answer before it does.
+   */
+  prepare(): Promise<LegacyGate>;
   /** A thread's view when a scope is given; otherwise every thread's slots, merged. */
   read(scope?: ThreadScope): Promise<RegistryView>;
+  /** Every readable thread's slots, and the threads that cannot be read. A bad file in one thread does not hide the rest. */
+  readAvailable(): Promise<AvailableRegistry>;
   acquire(input: AcquireInput, probe: SessionProbe): Promise<AcquireResult>;
   observe(input: ObserveInput, probe: SessionProbe): Promise<ObserveResult>;
   heartbeat(input: HeartbeatInput): Promise<OwnerResult>;
@@ -120,9 +142,7 @@ export function createSessionRegistry(
     return gate;
   };
   return {
-    prepare: async () => {
-      await ready();
-    },
+    prepare: () => ready(),
     read: async (scope) => {
       const legacy = await ready();
       if (legacy.status === "invalid") {
@@ -130,6 +150,13 @@ export function createSessionRegistry(
       }
       if (scope) return scopedView(context.threads, scope);
       return mergedView(context.threads);
+    },
+    readAvailable: async () => {
+      const legacy = await ready();
+      if (legacy.status === "invalid") {
+        return { status: "invalid", reason: legacy.reason };
+      }
+      return availableView(context.threads);
     },
     acquire: async (input, probe) => {
       const legacy = await ready();
@@ -169,6 +196,23 @@ async function scopedView(
   const view = await threads.read(scope);
   if (view.status === "invalid") return view;
   return { status: "ready", file: view.file };
+}
+
+/** Merges every readable thread's slots, and names each thread that is not readable. Nothing is written here. */
+async function availableView(threads: ThreadStore): Promise<AvailableRegistry> {
+  const views = await Promise.all(
+    (await threads.scopes()).map(async (scope) => ({
+      scope,
+      view: await threads.read(scope)
+    }))
+  );
+  const invalid = views.flatMap(({ scope, view }) =>
+    view.status === "invalid" ? [{ ...scope, reason: view.reason }] : []
+  );
+  const files = views.flatMap(({ view }) =>
+    view.status === "ready" ? [view.file] : []
+  );
+  return { status: "ready", file: mergeSlots(files), invalid };
 }
 
 async function mergedView(threads: ThreadStore): Promise<RegistryView> {

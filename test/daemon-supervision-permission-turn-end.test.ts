@@ -18,8 +18,7 @@ import {
   type PermissionDeps,
   type PromptInput
 } from "../src/mcp/permission-tool.js";
-import { get, TOKEN } from "./daemon-session-http-fixtures.js";
-import { parseReply } from "./daemon-supervision-fixtures.js";
+import { TOKEN } from "./daemon-session-http-fixtures.js";
 import {
   advance,
   cardAction,
@@ -42,14 +41,27 @@ const PROMPT: PromptInput = {
 
 /** The operating system's table, with the MCP process added as a child of the turn. */
 function tableOfTurn(turnPid: () => number): ProcessTablePort {
+  // The table read is either unavailable, passed on as it is, or available, with the MCP process added as a child.
+  const WITH_MCP_BY_STATUS: Record<
+    ProcessTableRead["status"],
+    (read: ProcessTableRead) => ProcessTableRead
+  > = {
+    unavailable: (read) => read,
+    available: (read) => {
+      const available = read as Extract<
+        ProcessTableRead,
+        { status: "available" }
+      >;
+      return {
+        status: "available",
+        rows: [...available.rows, { pid: MCP_PID, ppid: turnPid() }]
+      };
+    }
+  };
   return {
     list: async (): Promise<ProcessTableRead> => {
       const read = await OS_PROCESS_TABLE.list();
-      if (read.status !== "available") return read;
-      return {
-        status: "available",
-        rows: [...read.rows, { pid: MCP_PID, ppid: turnPid() }]
-      };
+      return WITH_MCP_BY_STATUS[read.status](read);
     }
   };
 }
@@ -82,38 +94,25 @@ async function runningTurn(
   return cardFor(records, messageId);
 }
 
-/** Waits until the panel shows an open request on the card, so the MCP's request is known to the daemon. */
-async function waitForOpenRequest(
-  thread: TurnThread,
-  messageId: string
-): Promise<void> {
-  const deadline = Date.now() + 20_000;
-  let open = await openRequestsOf(thread, messageId);
-  while (open === 0 && Date.now() < deadline) {
-    await new Promise((resolve) => setTimeout(resolve, 25));
-    open = await openRequestsOf(thread, messageId);
-  }
-  assert.ok(open > 0, "the permission request did not open in time");
+/** A promise the test awaits, and the function that settles it. */
+function signal(): { promise: Promise<void>; raise: () => void } {
+  let raise: () => void = () => undefined;
+  const promise = new Promise<void>((resolve) => {
+    raise = resolve;
+  });
+  return { promise, raise };
 }
 
-async function openRequestsOf(
-  thread: TurnThread,
-  messageId: string
-): Promise<number> {
-  const view = parseReply(await get(thread.daemon.baseUrl, thread.base)) as {
-    supervision: { messageId: string; permissions: unknown[] }[];
-  };
-  return (
-    view.supervision.find((card) => card.messageId === messageId)?.permissions
-      .length ?? 0
-  );
-}
-
-/** The tool's own deps: its run from the environment, the daemon, and real waits between its polls. */
+/**
+ * The tool's own deps: its run from the environment, the daemon, and the poll pacing. The tool calls `sleep` after each
+ * poll that finds no decision, which is after its request is on the daemon: `onPoll` reports that point, and the pause
+ * itself is not needed, so it returns at once and the poll goes on until the turn ends.
+ */
 function toolDeps(
   thread: TurnThread,
   runId: string,
-  turnPid: number
+  turnPid: number,
+  onPoll: () => void
 ): PermissionDeps {
   return {
     env: { MARC_SUPERVISOR_RUN_ID: runId },
@@ -122,7 +121,10 @@ function toolDeps(
     ppid: turnPid,
     fetch: globalThis.fetch,
     now: () => Date.now(),
-    sleep: (ms) => new Promise((resolve) => setTimeout(resolve, ms)),
+    sleep: () => {
+      onPoll();
+      return Promise.resolve();
+    },
     timeoutMs: 600_000,
     pollMs: 25
   };
@@ -184,11 +186,12 @@ for (const row of END_ROWS) {
     turnPid = card.turn?.pid ?? -1;
     const runId = card.runId ?? "";
     assert.ok(runId !== "" && turnPid > 0, "the turn must be running");
+    const requestOpen = signal();
     const decision = permissionDecisionOf(
       PROMPT,
-      toolDeps(thread, runId, turnPid)
+      toolDeps(thread, runId, turnPid, requestOpen.raise)
     );
-    await waitForOpenRequest(thread, messageId);
+    await requestOpen.promise;
     await ENDINGS[row.end](thread, card, messageId);
     assert.deepStrictEqual(await decision, row.message);
   });

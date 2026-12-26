@@ -30,8 +30,12 @@ export class PreparedProvider extends FakeEmbeddingProvider {
     return Promise.resolve(this.preparedState);
   }
 
+  /** Settles when a preparation enters, so a test waits for that event rather than a count. */
+  readonly entered = new Deferred();
+
   async prepare(): Promise<void> {
     this.prepareCalls += 1;
+    this.entered.resolve();
     await this.gate?.promise;
     this.preparedState = true;
   }
@@ -41,20 +45,24 @@ export class GatedStore implements MemoryVectorStore {
   rebuildCalls = 0;
   readRowsCalls = 0;
   reconcileCalls = 0;
+  /** Settles when a rebuild enters the store after the latest setGate, so a test waits for that event. */
+  rebuildEntered = new Deferred();
   private readonly generations = new Map<string, MemoryVectorRow[]>();
   private latestGeneration?: string;
+  private write: () => Promise<void> = async () => undefined;
 
-  constructor(
-    private gate?: Deferred,
-    private failure?: Error
-  ) {}
+  constructor(private gate?: Deferred) {}
 
   setGate(gate?: Deferred): void {
     this.gate = gate;
+    this.rebuildEntered = new Deferred();
   }
 
-  setFailure(failure?: Error): void {
-    this.failure = failure;
+  /** Every later write fails with this exact error. */
+  setFailure(failure: Error): void {
+    this.write = async () => {
+      throw failure;
+    };
   }
 
   exists(_info: WorkspaceInfo, generation?: string): Promise<boolean> {
@@ -82,8 +90,9 @@ export class GatedStore implements MemoryVectorStore {
     generation = "legacy"
   ): Promise<void> {
     this.rebuildCalls += 1;
+    this.rebuildEntered.resolve();
     await this.gate?.promise;
-    if (this.failure) throw this.failure;
+    await this.write();
     const rows = records.map((record, index) => ({
       ...record,
       vector: vectors[index] ?? []
@@ -99,7 +108,7 @@ export class GatedStore implements MemoryVectorStore {
   ): Promise<void> {
     this.reconcileCalls += 1;
     await this.gate?.promise;
-    if (this.failure) throw this.failure;
+    await this.write();
     const recordsById = new Map(
       this.rows().map((record) => [record.recordId, record])
     );
@@ -123,14 +132,6 @@ export class GatedStore implements MemoryVectorStore {
 
   private rows(generation?: string): MemoryVectorRow[] {
     const selected = generation ?? this.latestGeneration;
-    if (!selected) return [];
-    return this.generations.get(selected) ?? [];
-  }
-}
-
-export async function waitFor(assertion: () => boolean): Promise<void> {
-  for (let attempt = 0; attempt < 20; attempt += 1) {
-    if (assertion()) return;
-    await new Promise((resolve) => setTimeout(resolve, 5));
+    return this.generations.get(selected ?? "") ?? [];
   }
 }

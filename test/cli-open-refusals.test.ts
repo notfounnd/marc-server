@@ -17,7 +17,7 @@ import {
   outputJson,
   postedBy,
   sessionsReply,
-  settle,
+  untilLaunched,
   unbound
 } from "./cli-open-fixtures.js";
 import { ROWS } from "./cli-open-refusal-rows.js";
@@ -75,9 +75,8 @@ test("--new bypasses continuity_unknown, and the new session starts with the pro
     client: fakeClient({ sessions: unbound(), acquire: acquired("new", 1) })
   });
   const run = runOpenCommand({ ...VALUES, new: true }, h.output, h.deps);
-  await settle();
+  await untilLaunched(h);
   h.child.emitSpawn();
-  await settle();
   h.child.emitExit(0);
 
   assert.equal(await run, 0);
@@ -99,9 +98,8 @@ test("continuity applies only to unbound slots: an ended slot resumes even when 
     })
   });
   const run = runOpenCommand(VALUES, h.output, h.deps);
-  await settle();
+  await untilLaunched(h);
   h.child.emitSpawn();
-  await settle();
   h.child.emitExit(0);
   assert.equal(await run, 0);
   assert.deepEqual(h.launches[0].args, ["--resume", SESSION]);

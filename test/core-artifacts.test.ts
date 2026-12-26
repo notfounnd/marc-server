@@ -19,26 +19,22 @@ async function tempWorkspace(): Promise<string> {
 }
 
 async function runCoreChild(script: string): Promise<void> {
-  await new Promise<void>((resolve, reject) => {
-    const child = spawn(
-      process.execPath,
-      ["--import", "tsx", "--input-type=module", "--eval", script],
-      { cwd: process.cwd(), stdio: ["ignore", "pipe", "pipe"] }
-    );
-    let stderr = "";
-    child.stderr.on("data", (chunk: Buffer) => {
-      stderr += chunk.toString();
-    });
-    child.on("error", reject);
-    child.on("exit", (code) => {
-      if (code === 0) {
-        resolve();
-        return;
-      }
-
-      reject(new Error(stderr || `Child process exited with code ${code}.`));
-    });
-  });
+  const exit = await new Promise<{ code: number | null; stderr: string }>(
+    (resolve, reject) => {
+      const child = spawn(
+        process.execPath,
+        ["--import", "tsx", "--input-type=module", "--eval", script],
+        { cwd: process.cwd(), stdio: ["ignore", "pipe", "pipe"] }
+      );
+      let stderr = "";
+      child.stderr.on("data", (chunk: Buffer) => {
+        stderr += chunk.toString();
+      });
+      child.on("error", reject);
+      child.on("exit", (code) => resolve({ code, stderr }));
+    }
+  );
+  assert.equal(exit.code, 0, exit.stderr);
 }
 
 test("writes artifacts inside the thread folder only", async () => {

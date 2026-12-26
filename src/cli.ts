@@ -66,6 +66,7 @@ function usage(): never {
   marc mcp [--workspace <path>] [--daemon-url http://127.0.0.1:4187] [--token <token>]
   marc wait --thread <id> --mention <agent-id> --since <messageId> [--workspace <path>] [--max-chain <n>] [--timeout-minutes <n>] [--session <id>]
   marc open --thread <id|suffix> --profile <agent-id> [--workspace <path>] [--data-dir <path>] [--daemon-url <url>] [--tool-shell bash|default] [--new] [--dry-run]
+  marc codex-open --workspace <path> --thread <id|suffix> --profile <agent-id> [--data-dir <path>] [--daemon-url <url>]
   marc diagnose --thread <id|suffix> [--workspace <path>] [--data-dir <path>] [--daemon-url <url>] [--profile <agent-id>]`);
   process.exit(1);
 }
@@ -115,6 +116,8 @@ async function handleDaemonCommand(parsed: ParsedArgs): Promise<void> {
 
   const { runDaemon } = await import("./daemon/server.js");
   await runDaemon(config);
+  console.log(`mARC daemon listening on http://${config.host}:${config.port}`);
+  console.log(`Token: ${config.token}`);
 }
 
 type MemoryCommandHandler = (
@@ -229,11 +232,25 @@ async function main(): Promise<void> {
   if (parsed.command === "wait") {
     process.exitCode = await runWaitCommand(parsed.values, {
       sessionDefault: process.env.CLAUDE_CODE_SESSION_ID,
-      print: (line) => console.log(line)
+      print: (line) => console.log(line),
+      env: process.env
     });
     return;
   }
 
+  if (parsed.command === "codex-open") {
+    const { runCodexOpenCommand, productionCodexOpenDeps } =
+      await import("./cli-codex-open.js");
+    process.exitCode = await runCodexOpenCommand(
+      parsed.values,
+      {
+        print: (line) => console.log(line),
+        writeWarning: (line) => console.error(line)
+      },
+      productionCodexOpenDeps()
+    );
+    return;
+  }
   if (parsed.command === "open") {
     const { runOpenCommand } = await import("./cli-open-command.js");
     process.exitCode = await runOpenCommand(parsed.values, {

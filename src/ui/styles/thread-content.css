@@ -275,7 +275,7 @@
 
 .workspace-settings-action {
   flex: 1;
-  min-width: min(180px, 100%);
+  min-width: max(min(180px, 100%), max-content);
   min-height: 38px;
 }
 

@@ -83,8 +83,17 @@ async function advance(
   });
 }
 
+/** The label a case declares for an outcome: "done", or "refused:<reason>" for a refusal. */
+const LABEL_BY_DECISION: Record<string, (reason: string) => string> = {
+  done: () => "done",
+  refused: (reason) => `refused:${reason}`
+};
+
 function keyOf(outcome: AgentAdvanceOutcome | StageActionOutcome): string {
-  return outcome.decision === "done" ? "done" : `refused:${outcome.reason}`;
+  const label = LABEL_BY_DECISION[outcome.decision] as (
+    reason: string
+  ) => string;
+  return label((outcome as { reason: string }).reason);
 }
 
 test("the lead advances with a verified identity, and the history records the agent move with its operation", async (t) => {

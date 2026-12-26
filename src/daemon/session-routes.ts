@@ -1,8 +1,10 @@
 import type http from "node:http";
+import { clientFieldOf } from "../core/client-identity.js";
 import type { AgentsSource, SlotKey } from "../core/session-slots.js";
 import type { AgentProfileSummary, WorkspaceInfo } from "../core/types.js";
 import { listAgentProfiles } from "../core/workspace.js";
 import { json, readBody, text } from "./http.js";
+import { postCodexCopy } from "./codex-copy-routes.js";
 import type { ObservedIdentity } from "./presence.js";
 import type {
   AcquireResult,
@@ -75,6 +77,11 @@ export const SESSION_ROUTES: Array<{
     method: "POST",
     pattern: /^\/api\/sessions\/release$/,
     handle: postSessionRelease
+  },
+  {
+    method: "POST",
+    pattern: /^\/api\/workspaces\/([^/]+)\/threads\/([^/]+)\/codex-copy$/,
+    handle: postCodexCopy
   }
 ];
 
@@ -257,7 +264,10 @@ function parseIdentity(value: unknown): ObservedIdentity | undefined {
   if (!isRecord(value)) return undefined;
   if (!isText(value.nativeSessionId) || !isText(value.hostId)) return undefined;
   if (!isInteger(value.pid) || !isInteger(value.ppid)) return undefined;
+  const client = clientFieldOf(value.client);
+  if (client === "invalid") return undefined;
   return {
+    client,
     nativeSessionId: value.nativeSessionId,
     pid: value.pid,
     ppid: value.ppid,

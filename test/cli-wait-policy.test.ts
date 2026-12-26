@@ -12,7 +12,9 @@ import { appendMessage, initWorkspace } from "../src/core/workspace.js";
 import type { WorkspaceInfo } from "../src/core/types.js";
 import { runWaitCommand } from "../src/cli-wait-command.js";
 import { workspaceWithThread } from "./daemon-session-http-fixtures.js";
+import { untilWaitHeld } from "./cli-wait-fixtures.js";
 import { CLOCK_ISO } from "./daemon-thread-state-fixtures.js";
+import { removeWorkspace } from "./daemon-session-http-fixtures.js";
 
 type Printed = {
   status: string;
@@ -39,19 +41,51 @@ async function startWait(
       "daemon-url": "http://127.0.0.1:1",
       "timeout-minutes": "2"
     },
-    { sessionDefault: undefined, print: (line) => lines.push(line) }
+    // The window is zero here: these tests check the exit mapping, and the window tests cover the outage itself.
+    {
+      sessionDefault: undefined,
+      print: (line) => lines.push(line),
+      env: {},
+      daemonWindowMs: 0
+    }
   );
   return { done, lines };
 }
+
+test("a wait under a supervised turn exits 10 with supervised_turn, before the workspace or any lock is read", async () => {
+  const lines: string[] = [];
+  const exitCode = await runWaitCommand(
+    {
+      workspace: "C:/marc-test-missing-workspace",
+      thread: "thread-that-does-not-exist",
+      mention: "claude-dev",
+      since: "msg_0",
+      session: "session-under-test",
+      "daemon-url": "http://127.0.0.1:1"
+    },
+    {
+      sessionDefault: undefined,
+      print: (line) => lines.push(line),
+      env: { MARC_SUPERVISOR_RUN_ID: "run-supervised-1" }
+    }
+  );
+  assert.equal(exitCode, 10);
+  assert.equal(lines.length, 1);
+  const printed = JSON.parse(lines[0]) as Printed;
+  assert.equal(printed.status, "supervised_turn");
+  assert.equal(printed.exitCode, 10);
+  assert.ok(printed.next.includes("runs once, so no wait was armed"));
+});
 
 async function policyFile(
   root: string,
   threadId: string,
   enabled: boolean,
+  revision: string,
   info: WorkspaceInfo
 ): Promise<void> {
   const result = validatePolicy(
-    policyCandidate({ enabled }, `rev-${enabled ? "on" : "off"}`, CLOCK_ISO)
+    policyCandidate({ enabled }, revision, CLOCK_ISO)
   );
   const policy = (result as { ok: true; policy: ActivationPolicy }).policy;
   await writeThreadPolicy(info, threadId, policy);
@@ -102,7 +136,7 @@ async function seededWorkspace(t: { after(fn: () => unknown): void }): Promise<{
   since: string;
 }> {
   const ws = await workspaceWithThread();
-  t.after(() => fs.rm(ws.root, { recursive: true, force: true }));
+  t.after(() => removeWorkspace(ws.root));
   const info = await initWorkspace(ws.root);
   const before = await appendMessage(ws.root, ws.threadId, {
     agentId: "ui-user",
@@ -119,7 +153,7 @@ test("a thread whose policy is enabled at the start exits 9 with daemon_unavaila
     role: "architect",
     body: "Please review marc://@claude-dev."
   });
-  await policyFile(ws.root, ws.threadId, true, ws.info);
+  await policyFile(ws.root, ws.threadId, true, "rev-on", ws.info);
 
   const wait = await startWait(ws.root, ws.threadId, ws.since);
   const code = await wait.done;
@@ -135,8 +169,8 @@ test("a thread whose policy is enabled at the start exits 9 with daemon_unavaila
 test("a policy enabled while the wait runs ends it on the next tick with exit 9, and the mention that arrived is not released", async (t) => {
   const ws = await seededWorkspace(t);
   const wait = await startWait(ws.root, ws.threadId, ws.since);
-  await new Promise((resolve) => setTimeout(resolve, 300));
-  await policyFile(ws.root, ws.threadId, true, ws.info);
+  await untilWaitHeld(ws.info.marcPath, ws.threadId);
+  await policyFile(ws.root, ws.threadId, true, "rev-on", ws.info);
   await appendMessage(ws.root, ws.threadId, {
     agentId: "claude-software-architect",
     role: "architect",
@@ -154,7 +188,7 @@ test("a policy enabled while the wait runs ends it on the next tick with exit 9,
 
 test("a disabled policy keeps the manual flow: the mention is released with exit 0", async (t) => {
   const ws = await seededWorkspace(t);
-  await policyFile(ws.root, ws.threadId, false, ws.info);
+  await policyFile(ws.root, ws.threadId, false, "rev-off", ws.info);
   await appendMessage(ws.root, ws.threadId, {
     agentId: "claude-software-architect",
     role: "architect",
@@ -169,11 +203,10 @@ test("a disabled policy keeps the manual flow: the mention is released with exit
 
 test("a disabled policy saved while the wait runs does not end it, and the next mention is released", async (t) => {
   const ws = await seededWorkspace(t);
-  await policyFile(ws.root, ws.threadId, false, ws.info);
+  await policyFile(ws.root, ws.threadId, false, "rev-off", ws.info);
   const wait = await startWait(ws.root, ws.threadId, ws.since);
-  await new Promise((resolve) => setTimeout(resolve, 300));
-  await policyFile(ws.root, ws.threadId, false, ws.info);
-  await new Promise((resolve) => setTimeout(resolve, 300));
+  await untilWaitHeld(ws.info.marcPath, ws.threadId);
+  await policyFile(ws.root, ws.threadId, false, "rev-off", ws.info);
   await appendMessage(ws.root, ws.threadId, {
     agentId: "claude-software-architect",
     role: "architect",

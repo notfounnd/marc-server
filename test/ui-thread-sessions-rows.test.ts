@@ -19,7 +19,9 @@ import {
 /** Components load dynamically, as the markdown panel test does, so the typecheck never reaches JSX. */
 const rowUrl = new URL("../src/ui/thread-sessions-row.tsx", import.meta.url)
   .href;
-const { ThreadSessionRow, copySlotCommand } = (await import(rowUrl)) as {
+const { ThreadSessionRow, copySlotCommand, copyAction } = (await import(
+  rowUrl
+)) as {
   ThreadSessionRow: React.ComponentType<{
     slot: ThreadSessionSlot;
     t: Translate;
@@ -28,6 +30,11 @@ const { ThreadSessionRow, copySlotCommand } = (await import(rowUrl)) as {
   copySlotCommand: (
     slot: ThreadSessionSlot,
     onCopy: (text: string) => void
+  ) => void;
+  copyAction: (
+    slot: ThreadSessionSlot,
+    onCopy: (text: string) => void,
+    onCopyRemote?: (slot: ThreadSessionSlot) => void
   ) => void;
 };
 
@@ -121,7 +128,7 @@ test("the profile id is bold and the full reason and the binding live in the row
     html.includes('<strong class="sessions-profile">claude-dev</strong>')
   );
   assert.ok(html.includes('title="The linked process is no longer running.'));
-  assert.ok(html.includes("Adopted from a session outside mARC"));
+  assert.ok(html.includes("Linked when the session first called mARC"));
   assert.ok(html.includes("Generation: 3"));
   assert.equal(html.includes("<dl"), false);
   assert.equal(html.includes("sessions-binding"), false);
@@ -201,4 +208,51 @@ test("no row renders the copied text, the open command, argv, the data directory
     assert.equal(html.includes(RESUME_TEXT), false);
     assert.equal(html.includes("route-owner-token"), false);
   });
+});
+
+const NO_SESSION_YET =
+  "No session to copy yet. Mention the profile to start one.";
+const CODEX_UNBOUND = slot({ profile: "codex-dev", state: "unbound" });
+const CODEX_ENDED_NO_NATIVE_ID = slot({ profile: "codex-dev", state: "ended" });
+const CODEX_UNBOUND_WITH_COMMAND = slot({
+  profile: "codex-dev",
+  state: "unbound",
+  copyCommand: { text: NEW_TEXT }
+});
+
+test("a Codex slot with no command to copy has a disabled Copy that names why", () => {
+  [CODEX_UNBOUND, CODEX_ENDED_NO_NATIVE_ID].forEach((value) => {
+    const html = rowHtml(value);
+    assert.ok(html.includes("disabled"), value.state);
+    assert.ok(html.includes(`title="${NO_SESSION_YET}"`), value.state);
+  });
+});
+
+test("a click on a Codex slot with no command to copy calls neither onCopy nor onCopyRemote", () => {
+  const calls: string[] = [];
+  const onCopy = (text: string) => {
+    calls.push(`copy:${text}`);
+  };
+  const onCopyRemote = (value: ThreadSessionSlot) => {
+    calls.push(`remote:${value.profile}`);
+  };
+  [CODEX_UNBOUND, CODEX_ENDED_NO_NATIVE_ID].forEach((value) =>
+    copyAction(value, onCopy, onCopyRemote)
+  );
+  assert.deepEqual(calls, []);
+});
+
+test("a Codex slot with a command to copy stays enabled and copies it", () => {
+  const html = rowHtml(CODEX_UNBOUND_WITH_COMMAND);
+  assert.equal(html.includes("disabled"), false);
+  assert.ok(html.includes('aria-label="Copy command"'));
+  const calls: string[] = [];
+  copyAction(
+    CODEX_UNBOUND_WITH_COMMAND,
+    (text) => {
+      calls.push(text);
+    },
+    undefined
+  );
+  assert.deepEqual(calls, [NEW_TEXT]);
 });

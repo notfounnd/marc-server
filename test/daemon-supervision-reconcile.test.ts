@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
+import { waitUntil } from "./wait-until.js";
 import { test } from "node:test";
 import type { SupervisionRecord } from "../src/core/activation-supervision-types.js";
 import { PRESENCE_GRACE_MS } from "../src/daemon/supervision-facts.js";
@@ -14,7 +15,7 @@ import {
   waitForCards,
   type TurnThread
 } from "./daemon-supervision-turn-fixtures.js";
-import { isAlive, waitUntilGone } from "./daemon-supervision-turn-probes.js";
+import { isAlive } from "./daemon-supervision-turn-probes.js";
 import {
   keyOf,
   OTHER_PID,
@@ -40,6 +41,12 @@ function inGrace(thread: TurnThread): number {
   return thread.clock.ms;
 }
 
+/** The start instant a case seeds, by the grace the case declares. */
+const STARTED_BY_GRACE: Record<"in" | "out", (thread: TurnThread) => number> = {
+  in: inGrace,
+  out: outOfGrace
+};
+
 async function cardOf(
   thread: TurnThread
 ): Promise<SupervisionRecord | undefined> {
@@ -57,11 +64,7 @@ async function activationOf(thread: TurnThread): Promise<string> {
 
 /** Polls until the check holds, or fails after a bounded wait. The reconciliation is asynchronous. */
 async function until(check: () => Promise<boolean>): Promise<void> {
-  for (let attempt = 0; attempt < 400; attempt += 1) {
-    if (await check()) return;
-    await new Promise((resolve) => setTimeout(resolve, 25));
-  }
-  assert.fail("the condition did not hold in time");
+  await waitUntil(check, { timeoutMs: 10_000, intervalMs: 25 });
 }
 
 const RUNNING_OF_SESSION = {
@@ -86,14 +89,14 @@ const CASES: ReadonlyArray<{
   };
 }> = [
   {
-    name: "a running card whose process is gone is failed as crashed, and its binding is released",
+    name: "a running card whose process is gone is crashed, then expires once its deadline has passed, and its binding is released",
     seed: { status: "running", pid: PID, startedAt: isoOf(STARTED) },
     world: (thread) => worldOf({ startMs: thread.clock.ms }),
     grace: "out",
-    expect: { status: "failed", reason: "crashed", ended: true, pid: PID }
+    expect: { status: "expired", reason: "crashed", ended: true, pid: PID }
   },
   {
-    name: "a running card whose pid now runs another process is failed as crashed",
+    name: "a running card whose pid now runs another process is crashed, then expires once its deadline has passed",
     seed: { status: "running", pid: PID, startedAt: isoOf(STARTED) },
     world: (thread) =>
       worldOf({
@@ -102,14 +105,14 @@ const CASES: ReadonlyArray<{
         agents: [{ ...RUNNING_OF_SESSION, startedAt: 9999 }]
       }),
     grace: "out",
-    expect: { status: "failed", reason: "crashed", ended: true, pid: PID }
+    expect: { status: "expired", reason: "crashed", ended: true, pid: PID }
   },
   {
-    name: "a starting card with no process for its session is failed as crashed",
+    name: "a starting card with no process for its session is crashed, then expires once its deadline has passed",
     seed: { status: "starting" },
     world: (thread) => worldOf({ startMs: thread.clock.ms }),
     grace: "out",
-    expect: { status: "failed", reason: "crashed", ended: true, pid: null }
+    expect: { status: "expired", reason: "crashed", ended: true, pid: null }
   },
   {
     name: "a starting card whose session is listed becomes running with its pid and start instant",
@@ -128,7 +131,7 @@ const CASES: ReadonlyArray<{
     seed: { status: "running", pid: PID, startedAt: isoOf(STARTED) },
     world: (thread) => {
       const world = worldOf({ startMs: thread.clock.ms, rows: [RUNNING_ROW] });
-      world.agentsDown = true;
+      world.agentsMode = "down";
       return world;
     },
     grace: "out",
@@ -154,12 +157,12 @@ const CASES: ReadonlyArray<{
     expect: { status: "running", reason: null, ended: false, pid: PID }
   },
   {
-    name: "a running card whose pid an unlisted process holds is failed as crashed once that process's grace has ended",
+    name: "a running card whose pid an unlisted process holds is crashed, then expires once its deadline has passed once that process's grace has ended",
     seed: { status: "running", pid: PID, startedAt: isoOf(STARTED) },
     world: (thread) =>
       worldOf({ startMs: thread.clock.ms, rows: [RUNNING_ROW] }),
     grace: "out",
-    expect: { status: "failed", reason: "crashed", ended: true, pid: PID }
+    expect: { status: "expired", reason: "crashed", ended: true, pid: PID }
   },
   {
     name: "a running card whose pid an unlisted process holds waits while that process is inside its grace",
@@ -181,8 +184,7 @@ for (const row of CASES) {
     const world = row.world(thread);
     await seedCard(thread, row.seed);
     const before = await activationOf(thread);
-    const startedAt =
-      row.grace === "out" ? outOfGrace(thread) : inGrace(thread);
+    const startedAt = STARTED_BY_GRACE[row.grace](thread);
     const back: Restarted = await restart(thread, world, startedAt);
     t.after(() => back.close());
     await back.server.supervision.idle();
@@ -258,7 +260,7 @@ test("a running card past its time limit is stopped through the table's identity
   t.after(() => back.close());
   await back.server.supervision.idle();
   advance(thread.clock, TEST_HEARTBEAT_MS);
-  await waitUntilGone(pid);
+  await until(async () => child.exitCode !== null || child.signalCode !== null);
   assert.equal(
     isAlive(pid),
     false,
@@ -266,7 +268,7 @@ test("a running card past its time limit is stopped through the table's identity
   );
   world.rows = [];
   world.agents = [];
-  await new Promise((resolve) => setTimeout(resolve, 50));
+  await back.server.supervision.idle();
   advance(thread.clock, TEST_HEARTBEAT_MS);
   const cards = await waitForCards(
     thread,

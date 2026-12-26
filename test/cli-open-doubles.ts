@@ -38,6 +38,7 @@ export type ClientReplies = {
   release?: DaemonReply;
   heartbeats?: DaemonReply[];
   status?: DaemonReply;
+  codexCopy?: DaemonReply;
 };
 
 export type Call = { method: string; body?: unknown };
@@ -51,7 +52,8 @@ export function fakeClient({
   acquire = refused("not_scripted"),
   release = RELEASED,
   heartbeats = [RENEWED, RENEWED, RENEWED, RENEWED, RENEWED, RENEWED],
-  status = STATUS_OK
+  status = STATUS_OK,
+  codexCopy = refused("not_scripted")
 }: ClientReplies): FakeClient {
   const calls: Call[] = [];
   const probes: string[] = [];
@@ -78,6 +80,13 @@ export function fakeClient({
     release: async (body: OwnerRef) => {
       calls.push({ method: "release", body });
       return release;
+    },
+    codexCopy: async (workspaceId, threadId, profile) => {
+      calls.push({
+        method: "codexCopy",
+        body: { workspaceId, threadId, profile }
+      });
+      return codexCopy;
     }
   };
 }
@@ -94,7 +103,8 @@ export function unreachableClient(): FakeClient {
     sessions: fail,
     acquire: fail,
     heartbeat: fail,
-    release: fail
+    release: fail,
+    codexCopy: fail
   };
 }
 

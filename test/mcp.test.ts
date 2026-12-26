@@ -20,6 +20,7 @@ const expectedTools = [
   "thread_create",
   "thread_info",
   "thread_list",
+  "thread_listener",
   "thread_read",
   "thread_read_since",
   "thread_tail",
@@ -39,7 +40,7 @@ test("public tools/list exposes the stable canonical catalog and gated schemas",
   t.after(() => session.close());
   const listing = await session.client.listTools();
 
-  assert.equal(listing.tools.length, 27);
+  assert.equal(listing.tools.length, 28);
   assert.deepEqual(
     listing.tools.map((tool) => tool.name).sort(),
     expectedTools

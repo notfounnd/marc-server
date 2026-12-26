@@ -31,7 +31,8 @@ export const DENY = {
   timeout: "timeout",
   daemonUnavailable: "daemon_unavailable",
   notSupervised: "not a supervised turn",
-  userDenied: "denied by the user"
+  userDenied: "denied by the user",
+  resolvedElsewhere: "answered by another client"
 } as const;
 
 export type PermissionDecision =
@@ -52,7 +53,20 @@ export function decisionTextOf(decision: PermissionDecision): string {
 /** A bounded summary of a tool input, for the panel. The whole input is never kept. */
 export function summaryOf(input: unknown): string {
   const text = JSON.stringify(input) ?? "";
+  return boundedTextOf(text);
+}
+
+/** A text cut to the panel's limit. */
+export function boundedTextOf(text: string): string {
   return text.slice(0, PERMISSION_SUMMARY_CHARS);
+}
+
+/**
+ * How long a Codex approval waits for the human: the Claude window, or the rest of the turn when that is
+ * shorter. The gate and the panel both use this value, so the panel shows the instant the gate denies.
+ */
+export function approvalWindowMs(remainingMs: number): number {
+  return Math.max(1, Math.min(PERMISSION_TIMEOUT_MS, remainingMs));
 }
 
 /** The body the MCP process sends to the daemon: its own pid and parent pid, and what the turn asks. */

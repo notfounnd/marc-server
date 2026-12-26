@@ -6,6 +6,7 @@ import {
   validatePolicy
 } from "../src/core/activation-policy.js";
 import { writeThreadPolicy } from "../src/core/activation-policy-store.js";
+import { waitUntil } from "./wait-until.js";
 import {
   postMessageWithActivation,
   type PostedMessage
@@ -18,7 +19,25 @@ const DAEMON = "http://127.0.0.1:4187";
 const BODY = "Please review marc://@claude-dev now.";
 
 type Call = { path: string; body: unknown };
-type Answer = { status: number; body: unknown } | "down" | "hang";
+type Answer =
+  | { mode: "reply"; status: number; body: unknown }
+  | { mode: "down" }
+  | { mode: "hang" };
+
+/** How each answer mode reaches the caller: a refused connection, a hang until the caller aborts, or the scripted reply. */
+const ANSWER_BY_MODE: Record<
+  Answer["mode"],
+  (answer: Answer, init: RequestInit | undefined) => Promise<Response>
+> = {
+  down: async () => {
+    throw new Error("connect ECONNREFUSED");
+  },
+  hang: (_answer, init) => hangUntilAborted(init),
+  reply: async (answer) => {
+    const reply = answer as { body: unknown; status: number };
+    return new Response(JSON.stringify(reply.body), { status: reply.status });
+  }
+};
 
 /** A daemon double: each route answers as scripted, and every call is recorded. */
 function daemonDouble(answers: Record<string, Answer>) {
@@ -32,29 +51,26 @@ function daemonDouble(answers: Record<string, Answer>) {
       ""
     );
     calls.push({ path, body: JSON.parse(String(init?.body ?? "null")) });
-    const answer = answers[path];
-    if (answer === "down") throw new Error("connect ECONNREFUSED");
-    if (answer === "hang") return hangUntilAborted(init);
-    return new Response(JSON.stringify(answer.body), { status: answer.status });
+    const answer = answers[path] as Answer;
+    return ANSWER_BY_MODE[answer.mode](answer, init);
   }) as typeof fetch;
   return { calls, fetcher };
 }
 
 /**
- * Waits for the caller's abort. A referenced timer keeps the event loop alive, because the abort
- * timer of AbortSignal.timeout is unreferenced and would otherwise let the test runner stop early.
+ * Waits for the caller's abort by polling its signal through the shared helper. The poll keeps the event loop
+ * alive, which a request that is never aborted would not do. A request that is never aborted fails at the deadline.
  */
-function hangUntilAborted(init: RequestInit | undefined): Promise<Response> {
-  return new Promise((_resolve, reject) => {
-    const keepAlive = setTimeout(
-      () => reject(new Error("never aborted")),
-      5_000
-    );
-    init?.signal?.addEventListener("abort", () => {
-      clearTimeout(keepAlive);
-      reject(new Error("aborted"));
-    });
+async function hangUntilAborted(
+  init: RequestInit | undefined
+): Promise<Response> {
+  const signal = init?.signal;
+  await waitUntil(() => signal?.aborted === true, {
+    timeoutMs: 10_000,
+    intervalMs: 25,
+    describe: () => "The caller's abort"
   });
+  throw new Error("aborted");
 }
 
 async function governed(t: {
@@ -70,8 +86,12 @@ async function enablePolicy(fx: Fixture): Promise<void> {
   const result = validatePolicy(
     policyCandidate({ enabled: true }, "rev-on", CLOCK_ISO)
   );
-  if (!result.ok) throw new Error("fixture policy is invalid");
-  await writeThreadPolicy(fx.info, fx.threadId, result.policy);
+  assert.ok(result.ok, "fixture policy is invalid");
+  await writeThreadPolicy(
+    fx.info,
+    fx.threadId,
+    (result as Extract<typeof result, { ok: true }>).policy
+  );
 }
 
 function optionsOf(
@@ -116,8 +136,12 @@ test("a thread without an enabled policy posts plainly and never contacts the da
 test("a granted stamp carries the stage and the cycle, and the confirmation names the message and the reservation", async (t) => {
   const fx = await governed(t);
   const daemon = daemonDouble({
-    stamp: { status: 200, body: STAMP_WITH_RESERVATION },
-    "stamp/confirm": { status: 200, body: { decision: "answered" } }
+    stamp: { mode: "reply", status: 200, body: STAMP_WITH_RESERVATION },
+    "stamp/confirm": {
+      mode: "reply",
+      status: 200,
+      body: { decision: "answered" }
+    }
   });
   const message = await post(fx, optionsOf(daemon.fetcher));
 
@@ -139,7 +163,11 @@ test("a granted stamp carries the stage and the cycle, and the confirmation name
 test("a stamp without a reservation carries only the stage and asks no confirmation", async (t) => {
   const fx = await governed(t);
   const daemon = daemonDouble({
-    stamp: { status: 200, body: { decision: "stamp", stage: "execution" } }
+    stamp: {
+      mode: "reply",
+      status: 200,
+      body: { decision: "stamp", stage: "execution" }
+    }
   });
   const message = await post(fx, optionsOf(daemon.fetcher));
 
@@ -155,7 +183,7 @@ test("a stamp without a reservation carries only the stage and asks no confirmat
 
 test("a daemon that is down writes the message without a stamp and warns", async (t) => {
   const fx = await governed(t);
-  const daemon = daemonDouble({ stamp: "down" });
+  const daemon = daemonDouble({ stamp: { mode: "down" } });
   const message = await post(fx, optionsOf(daemon.fetcher));
 
   assert.deepEqual(
@@ -170,7 +198,7 @@ test("a daemon that is down writes the message without a stamp and warns", async
 
 test("a slow daemon is cut by the injected time limit and the message is written without a stamp", async (t) => {
   const fx = await governed(t);
-  const daemon = daemonDouble({ stamp: "hang" });
+  const daemon = daemonDouble({ stamp: { mode: "hang" } });
   const message = await post(fx, optionsOf(daemon.fetcher, 20));
 
   assert.deepEqual(
@@ -182,8 +210,9 @@ test("a slow daemon is cut by the injected time limit and the message is written
 test("a failed confirmation keeps the stamp that was written and warns", async (t) => {
   const fx = await governed(t);
   const daemon = daemonDouble({
-    stamp: { status: 200, body: STAMP_WITH_RESERVATION },
+    stamp: { mode: "reply", status: 200, body: STAMP_WITH_RESERVATION },
     "stamp/confirm": {
+      mode: "reply",
       status: 409,
       body: { decision: "refused", reason: "thread_closed" }
     }
@@ -199,8 +228,8 @@ test("a failed confirmation keeps the stamp that was written and warns", async (
 test("a confirmation that never answers keeps the stamp and warns, within the time limit", async (t) => {
   const fx = await governed(t);
   const daemon = daemonDouble({
-    stamp: { status: 200, body: STAMP_WITH_RESERVATION },
-    "stamp/confirm": "hang"
+    stamp: { mode: "reply", status: 200, body: STAMP_WITH_RESERVATION },
+    "stamp/confirm": { mode: "hang" }
   });
   const message = await post(fx, optionsOf(daemon.fetcher, 20));
 
@@ -213,7 +242,11 @@ test("a confirmation that never answers keeps the stamp and warns, within the ti
 test("a stamp naming an unknown stage is unavailable: the message is written without a stamp and warns", async (t) => {
   const fx = await governed(t);
   const daemon = daemonDouble({
-    stamp: { status: 200, body: { decision: "stamp", stage: "nonsense" } }
+    stamp: {
+      mode: "reply",
+      status: 200,
+      body: { decision: "stamp", stage: "nonsense" }
+    }
   });
   const message = await post(fx, optionsOf(daemon.fetcher));
 

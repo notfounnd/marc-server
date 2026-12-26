@@ -12,10 +12,12 @@ export function WorkspaceSettingsModal({
   cyclesPerStage,
   turnTimeoutMinutes,
   listeningDefaultOn,
+  codexRemoteOn,
   onAutoRebuildChange,
   onCyclesPerStageChange,
   onTurnTimeoutMinutesChange,
   onListeningDefaultOnChange,
+  onCodexRemoteOnChange,
   onEmbeddingBatchSizeChange,
   onClose,
   onPrepareModel,
@@ -27,10 +29,12 @@ export function WorkspaceSettingsModal({
   cyclesPerStage?: number;
   turnTimeoutMinutes?: number;
   listeningDefaultOn?: boolean;
+  codexRemoteOn?: boolean;
   onAutoRebuildChange: (autoRebuild: boolean) => void;
   onCyclesPerStageChange?: (cycles: number) => Promise<void>;
   onTurnTimeoutMinutesChange?: (minutes: number) => Promise<void>;
   onListeningDefaultOnChange?: (defaultOn: boolean) => Promise<void>;
+  onCodexRemoteOnChange?: (remote: boolean) => Promise<void>;
   onEmbeddingBatchSizeChange: (embeddingBatchSize: number) => void;
   onClose: () => void;
   onPrepareModel: () => void;
@@ -66,10 +70,12 @@ export function WorkspaceSettingsModal({
             cyclesPerStage={cyclesPerStage}
             turnTimeoutMinutes={turnTimeoutMinutes}
             listeningDefaultOn={listeningDefaultOn}
+            codexRemoteOn={codexRemoteOn}
             onAutoRebuildChange={onAutoRebuildChange}
             onCyclesPerStageChange={onCyclesPerStageChange}
             onTurnTimeoutMinutesChange={onTurnTimeoutMinutesChange}
             onListeningDefaultOnChange={onListeningDefaultOnChange}
+            onCodexRemoteOnChange={onCodexRemoteOnChange}
             onEmbeddingBatchSizeChange={onEmbeddingBatchSizeChange}
             onPrepareModel={onPrepareModel}
             onPurge={onPurge}

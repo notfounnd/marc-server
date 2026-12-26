@@ -8,8 +8,10 @@ import {
   type OwnerCall,
   type OwnerResult,
   type Refusal,
+  pendingNativeIdOf,
   type SessionBinding,
   type SlotKey,
+  type SlotState,
   type SlotStateName
 } from "../core/session-slots.js";
 import type {
@@ -36,6 +38,7 @@ import {
   reserveBinding,
   withSlot
 } from "./session-transitions.js";
+import { HOSTED_CLIENT_REASON } from "../core/session-state-codex.js";
 import { observationView, planObservation } from "./session-observation.js";
 
 /**
@@ -111,24 +114,72 @@ export async function acquireStep(
   const reason = await acquireRefusal(current, probe);
   if (reason) return { value: refused(reason) };
 
-  const nativeSessionId = current?.nativeSessionId ?? deps.newSessionId();
+  const native = nativeOf(current, input, deps);
   const ownerToken = deps.newOwnerToken();
   const reserved = reserveBinding(
     file,
     key,
     input.slot,
-    { hostId: input.hostId, nativeSessionId, ownerToken, now: deps.now() },
+    {
+      client: input.client,
+      hostId: input.hostId,
+      nativeSessionId: native.nativeSessionId,
+      nativeSessionPending: native.pending,
+      ownerToken,
+      now: deps.now(),
+      hostGeneration: input.hostGeneration
+    },
     origin
   );
   return {
     value: {
       decision: "acquired",
-      mode: current ? "resume" : "new",
-      nativeSessionId,
+      mode: native.mode,
+      nativeSessionId: native.nativeSessionId,
       generation: reserved.generation,
       ownerToken
     },
     file: reserved.file
+  };
+}
+
+type NativeChoice = {
+  nativeSessionId: string;
+  mode: "new" | "resume";
+  /** True when the id is the pending placeholder of a Codex thread that is not named yet. */
+  pending: boolean;
+};
+
+/**
+ * The native id of the acquired binding. Claude names its session with the daemon's id, as before. A Codex
+ * profile never gets an invented id: until the App Server names its thread, the binding carries the pending
+ * placeholder, and the turn is a new thread.
+ */
+function nativeOf(
+  current: SessionBinding | undefined,
+  input: AcquireInput,
+  deps: AcquireDependencies
+): NativeChoice {
+  if (input.client === "codex") return codexNativeOf(current, input.runId);
+  const nativeSessionId = current?.nativeSessionId ?? deps.newSessionId();
+  return { nativeSessionId, mode: current ? "resume" : "new", pending: false };
+}
+
+function codexNativeOf(
+  current: SessionBinding | undefined,
+  runId: string
+): NativeChoice {
+  if (current === undefined || current.nativeSessionPending === true) {
+    return {
+      nativeSessionId: pendingNativeIdOf(runId),
+      mode: "new",
+      pending: true
+    };
+  }
+  return {
+    nativeSessionId: current.nativeSessionId,
+    mode: "resume",
+    pending: false
   };
 }
 
@@ -139,7 +190,17 @@ async function acquireRefusal(
   if (!binding) return undefined;
   const state = await probe(binding);
   if (isFreeState(state.state)) return undefined;
+  if (isHostedClientState(state)) return undefined;
   return REFUSAL_BY_STATE[state.state] ?? "not_free";
+}
+/**
+ * A live resume that names this workspace host is a client of the host, so the host may take the owner over. The probe
+ * judges every URL against this host alone, so another --remote never reaches this answer.
+ */
+function isHostedClientState(state: SlotState): boolean {
+  return (
+    state.state === "online" && state.details.reason === HOSTED_CLIENT_REASON
+  );
 }
 
 export async function observeIn(

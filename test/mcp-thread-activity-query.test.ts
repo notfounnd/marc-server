@@ -13,6 +13,7 @@ import {
   startDaemon,
   workspaceWithThread
 } from "./daemon-session-http-fixtures.js";
+import { removeWorkspace } from "./daemon-session-http-fixtures.js";
 
 /**
  * The daemon variables are read from the environment when the options omit them. Each test
@@ -66,7 +67,7 @@ async function summaryFor(
 test("with no daemon configured there is nothing to record: no query result and no Activity section", async (t) => {
   clearDaemonEnvironment(t);
   const ws = await workspaceWithThread();
-  t.after(() => fs.rm(ws.root, { recursive: true, force: true }));
+  t.after(() => removeWorkspace(ws.root));
 
   const activity = await fetchThreadActivity({}, ws.root, ws.threadId);
   const summary = await summaryFor(ws.root, ws.threadId, activity);
@@ -79,7 +80,7 @@ test("with no daemon configured there is nothing to record: no query result and 
 test("a configured daemon that refuses the connection records the explicit unavailable line", async (t) => {
   clearDaemonEnvironment(t);
   const ws = await workspaceWithThread();
-  t.after(() => fs.rm(ws.root, { recursive: true, force: true }));
+  t.after(() => removeWorkspace(ws.root));
 
   const activity = await fetchThreadActivity(
     { daemonUrl: "http://127.0.0.1:9", token: TOKEN },
@@ -95,7 +96,7 @@ test("a configured daemon that refuses the connection records the explicit unava
 test("a configured daemon that never answers within the query limit records the unavailable line and does not block", async (t) => {
   clearDaemonEnvironment(t);
   const ws = await workspaceWithThread();
-  t.after(() => fs.rm(ws.root, { recursive: true, force: true }));
+  t.after(() => removeWorkspace(ws.root));
   const url = await silentDaemon(t);
 
   const started = Date.now();
@@ -115,7 +116,7 @@ test("a configured daemon that answers records the snapshot", async (t) => {
   const daemon = await startDaemon();
   t.after(() => daemon.close());
   const ws = await workspaceWithThread();
-  t.after(() => fs.rm(ws.root, { recursive: true, force: true }));
+  t.after(() => removeWorkspace(ws.root));
   await registered(daemon, ws.info);
 
   const activity = await fetchThreadActivity(

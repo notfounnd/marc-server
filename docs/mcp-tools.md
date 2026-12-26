@@ -238,6 +238,10 @@ Artifact paths are resolved inside the workspace's `.marc/` directory. Attempts 
 
 The daemon keeps a local view of which Claude Code session speaks for which profile in a thread. This view is observational in this phase: nothing is activated automatically.
 
+| Tool | Use |
+|---|---|
+| `thread_listener` | Delegated Codex listener, for Codex calls only: `enroll` (helper), `confirm` and `revoke` (principal), `arm` (delegated helper, returns the wait id for `marc wait --wait-id`). Codex listens only while the thread's activation policy is on: with it off, `enroll`, `confirm` and `arm` are refused with `codex_listening_policy_off`, and `revoke` still works. A resumed principal's `confirm` takes over a free slot only when its own session and host match the enrollment, and a refused `confirm` writes nothing. For a Codex session that the daemon already serves, hosted or open without remote, `enroll`, `confirm` and `arm` are refused with `hosted_listening` or `queue_listening`, and nothing is written. The daemon judges each action. |
+
 **Process identity in the lease.** Each MCP process reports its identity in the daemon lease, `PUT /api/leases/:clientId`:
 
 - `nativeSessionId`, read from `CLAUDE_CODE_SESSION_ID`, and `client`, which is `claude-code` when that variable is present;

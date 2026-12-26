@@ -1,3 +1,4 @@
+import { isClientName } from "../core/client-identity.js";
 import {
   slotKey,
   type RegistryFile,
@@ -81,7 +82,7 @@ function isBinding(value: unknown): value is SessionBinding {
     isText(value.workspaceId) &&
     isText(value.threadId) &&
     isText(value.profile) &&
-    value.client === "claude-code" &&
+    isClientName(value.client) &&
     isText(value.nativeSessionId) &&
     isOptionalText(value.envSessionId) &&
     isOptionalText(value.previousSessionId) &&
@@ -96,13 +97,27 @@ function isBinding(value: unknown): value is SessionBinding {
     isOptionalText(value.observedAt) &&
     isOptionalText(value.endedAt) &&
     isConflicts(value.conflicts) &&
-    isOptionalCost(value.lastCostUsd)
+    isOptionalCost(value.lastCostUsd) &&
+    isOptionalPending(value.nativeSessionPending) &&
+    isOptionalTokenTotals(value.lastTokenTotal)
   );
 }
 
 function isOptionalCost(value: unknown): boolean {
   if (value === undefined) return true;
   return typeof value === "number" && Number.isFinite(value) && value >= 0;
+}
+
+function isOptionalPending(value: unknown): boolean {
+  return value === undefined || typeof value === "boolean";
+}
+
+function isOptionalTokenTotals(value: unknown): boolean {
+  if (value === undefined) return true;
+  if (!isRecord(value)) return false;
+  return (
+    isCount(value.input) && isCount(value.cachedInput) && isCount(value.output)
+  );
 }
 
 function isOwner(value: unknown): boolean {

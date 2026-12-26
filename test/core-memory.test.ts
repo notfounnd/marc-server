@@ -209,8 +209,14 @@ test("recall returns the summary thread that matches the development intent", as
 test("recall reranks decision matches above generic vector neighbors", async () => {
   const info = await tempWorkspace();
   const provider = new FakeEmbeddingProvider();
+  const scores: Record<string, number> = {
+    "Title: Modelo de seguranca e gestao de token": 0.9,
+    "Title: Esquemas de visualizacao das colunas da UI": 0.6
+  };
   const reranker = new FakeRerankingProvider((_query, documents) =>
-    documents.map((document) => (document.includes("rotacao") ? 0.9 : 0.6))
+    documents.map(
+      (document) => scores[document.split("\n")[0] as string] as number
+    )
   );
   const store = new ScoreOverrideStore({
     "thread-token": 0.6,

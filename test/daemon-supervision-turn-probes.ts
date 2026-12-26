@@ -1,8 +1,8 @@
-import assert from "node:assert/strict";
 import fs from "node:fs/promises";
 import path from "node:path";
 import { TOKEN } from "./daemon-session-http-fixtures.js";
 import type { TurnThread } from "./daemon-supervision-turn-fixtures.js";
+import { waitUntil } from "./wait-until.js";
 
 /** The deadline notice of a run, read with the daemon token as the MCP process reads it. */
 export async function noticeOf(
@@ -30,22 +30,23 @@ export function isAlive(pid: number): boolean {
 
 /** Waits until the process is gone. A process that never leaves is the test's failure. */
 export async function waitUntilGone(pid: number): Promise<void> {
-  const deadline = Date.now() + 10_000;
-  while (isAlive(pid) && Date.now() < deadline) {
-    await new Promise((resolve) => setTimeout(resolve, 50));
-  }
-  assert.equal(isAlive(pid), false, `process ${pid} is still alive`);
+  await waitUntil(() => !isAlive(pid), {
+    timeoutMs: 10_000,
+    intervalMs: 50,
+    describe: () => `the exit of process ${pid}`
+  });
 }
 
 /** Reads the grandchild pid the ignore scenario writes after its launch, polling until the file has it. */
 export async function grandchildPidOf(thread: TurnThread): Promise<number> {
   const file = path.join(thread.daemon.dataDir, "grandchild.pid");
-  const deadline = Date.now() + 10_000;
-  let text = await fs.readFile(file, "utf8").catch(() => "");
-  while (text === "" && Date.now() < deadline) {
-    await new Promise((resolve) => setTimeout(resolve, 25));
-    text = await fs.readFile(file, "utf8").catch(() => "");
-  }
-  assert.notEqual(text, "", "the grandchild did not report its pid");
-  return Number(text);
+  await waitUntil(
+    async () => (await fs.readFile(file, "utf8").catch(() => "")) !== "",
+    {
+      timeoutMs: 10_000,
+      intervalMs: 25,
+      describe: () => "the grandchild pid"
+    }
+  );
+  return Number(await fs.readFile(file, "utf8"));
 }

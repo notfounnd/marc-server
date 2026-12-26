@@ -7,9 +7,13 @@
 
 import type { SlotStateName } from "./session-slots.js";
 import type { AgentProfileSummary } from "./types.js";
+import { newSessionPrompt } from "./turn-prompt.js";
 
 export type LaunchMode = "new" | "resume";
 export type ToolShell = "bash" | "default";
+
+/** The clients a profile can name in its Client field. Only Claude Code launches a headless command; each client copies its own native command. */
+export type ProfileClient = "claude-code" | "codex";
 
 export type AgentLaunchInput = {
   client: "claude-code";
@@ -48,17 +52,17 @@ export function commandFor(client: AgentLaunchInput["client"]): string {
  * Without a `Client:` line, the profile's `Model:` prefix names the client that runs it. Only Claude
  * Code launches so far, so any other model maps to no client.
  */
-const CLIENT_BY_MODEL_PREFIX: Record<string, AgentLaunchInput["client"]> = {
+const CLIENT_BY_MODEL_PREFIX: Record<string, ProfileClient> = {
   "claude-": "claude-code"
 };
 
 /**
- * Explicit `Client:` values with a launch adapter. codex is recognized but has no adapter until F5,
- * so it maps to no client. A value outside this map is unsupported too, and it never falls back to
- * the model prefix.
+ * Explicit `Client:` values with a supervision adapter. A value outside this map is unsupported, and it
+ * never falls back to the model prefix. Each client builds its own copy command in session-launch.ts.
  */
-const CLIENT_BY_EXPLICIT_NAME = new Map<string, AgentLaunchInput["client"]>([
-  ["claude-code", "claude-code"]
+const CLIENT_BY_EXPLICIT_NAME = new Map<string, ProfileClient>([
+  ["claude-code", "claude-code"],
+  ["codex", "codex"]
 ]);
 
 /**
@@ -67,16 +71,14 @@ const CLIENT_BY_EXPLICIT_NAME = new Map<string, AgentLaunchInput["client"]>([
  */
 export function clientOf(
   profile: Pick<AgentProfileSummary, "model" | "client">
-): AgentLaunchInput["client"] | undefined {
+): ProfileClient | undefined {
   if (profile.client !== undefined) {
     return CLIENT_BY_EXPLICIT_NAME.get(profile.client);
   }
   return clientForModel(profile.model);
 }
 
-function clientForModel(
-  model: string | undefined
-): AgentLaunchInput["client"] | undefined {
+function clientForModel(model: string | undefined): ProfileClient | undefined {
   if (model === undefined) return undefined;
   const prefix = Object.keys(CLIENT_BY_MODEL_PREFIX).find((known) =>
     model.startsWith(known)
@@ -155,7 +157,10 @@ function keptEnv(
  * Inherited variables the client must not receive: every CLAUDE* name and the daemon token.
  * Windows environment names are case-insensitive, so both names are matched without case there.
  */
-function isStrippedVariable(name: string, platform: NodeJS.Platform): boolean {
+export function isStrippedVariable(
+  name: string,
+  platform: NodeJS.Platform
+): boolean {
   const folded = foldCase(name, platform);
   return folded.startsWith("CLAUDE") || folded === "MARC_TOKEN";
 }
@@ -170,7 +175,7 @@ function foldCase(name: string, platform: NodeJS.Platform): string {
  * text, so the two paths start a session with the same instructions.
  */
 export function initialPrompt(threadId: string, profile: string): string {
-  return `You are the mARC profile ${profile}. Call workspace_bootstrap, then read the thread marc://$${threadId} as ${profile} with thread_read, and act under the workspace rules.`;
+  return newSessionPrompt({ profile, threadId });
 }
 
 /** Only a new session receives the prompt. A resume never does. */
@@ -200,6 +205,31 @@ export function nativeNewCommand(threadId: string, profile: string): string {
   return `${COMMANDS["claude-code"]} ${prompt}`;
 }
 
+/**
+ * The native Codex command that resumes an ended session in the normal Codex TUI. The UI copies it, and
+ * mARC never runs it. `--cd` names the workspace folder, so the line works from any folder. `--no-daemon` runs the
+ * session without the shared server, and `--enable wake_on_agent_messages` lets a delegated wait wake the principal.
+ * The line carries no config override: a partial mARC server entry breaks the App Server, so mARC does not write one.
+ */
+export function codexResumeCommand(
+  sessionId: string,
+  workspaceRoot: string
+): string {
+  return `codex --cd "${workspaceRoot}" --no-daemon --enable wake_on_agent_messages resume ${sessionId}`;
+}
+
+/**
+ * The Codex command that resumes an ended session on the shared server, in the form the native remote was proven with:
+ * the workspace folder and the address are double-quoted, so a path with spaces stays whole, and it carries no secret.
+ */
+export function codexRemoteCommandFor(
+  socketUrl: string,
+  sessionId: string,
+  workspaceRoot: string
+): string {
+  return `codex --cd "${workspaceRoot}" --remote "${socketUrl}" resume ${sessionId}`;
+}
+
 export type CopyContext = {
   threadId: string;
   profile: string;
@@ -227,6 +257,23 @@ export function copyCommandFor(
   const text = build(context);
   if (text === undefined) return undefined;
   return { text };
+}
+
+/**
+ * The Codex copy action: only an ended session with its native id has a command, the resume line of
+ * `codexResumeCommand` for the workspace folder. Any other state has none. A pending id never reaches
+ * this function, because the launch part blocks it.
+ */
+export function codexCopyCommandFor(
+  state: SlotStateName,
+  context: CopyContext,
+  workspaceRoot: string
+): { text: string } | undefined {
+  if (state !== "ended") return undefined;
+  if (context.nativeSessionId === undefined) return undefined;
+  return {
+    text: codexResumeCommand(context.nativeSessionId, workspaceRoot)
+  };
 }
 
 function resumeText(nativeSessionId: string | undefined): string | undefined {

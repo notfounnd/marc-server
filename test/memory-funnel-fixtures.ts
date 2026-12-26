@@ -4,6 +4,13 @@ import type {
   MemoryVectorRecord
 } from "../src/core/memory/types.js";
 import type { FunnelCaseInput } from "../src/core/memory/funnel-run.js";
+/** The catalog kind of each record kind: only identities are identities, every other kind is a passage. */
+const ROW_KIND: Record<string, "identity" | "passage"> = {
+  identity: "identity",
+  summary: "passage",
+  section: "passage",
+  passage: "passage"
+};
 import type { CatalogRow } from "../src/core/memory/funnel-groups.js";
 import { record } from "./memory-layers-fixtures.js";
 
@@ -119,7 +126,7 @@ export function catalogOfMembers(
 ): Map<string, CatalogRow[]> {
   const byGroup = new Map<string, CatalogRow[]>();
   for (const member of members) {
-    const kind = member.record.kind === "identity" ? "identity" : "passage";
+    const kind = ROW_KIND[member.record.kind] as "identity" | "passage";
     const row: CatalogRow = {
       recordId: member.record.recordId,
       kind,

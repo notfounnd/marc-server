@@ -74,7 +74,7 @@ function scriptedFetch(script: Scripted[], calls: Call[]): typeof fetch {
       method: init?.method ?? "GET",
       path: url.pathname,
       authorization: headers.get("authorization") ?? undefined,
-      body: parsedBodyOf(init)
+      body: PARSE_BY_BODY_TYPE[typeof init?.body](init?.body)
     });
     const reply = script[next];
     next += 1;
@@ -82,11 +82,10 @@ function scriptedFetch(script: Scripted[], calls: Call[]): typeof fetch {
   }) as unknown as typeof fetch;
 }
 
-function parsedBodyOf(init: RequestInit | undefined): unknown {
-  const raw = init?.body;
-  if (typeof raw !== "string") return undefined;
-  return JSON.parse(raw);
-}
+const PARSE_BY_BODY_TYPE: Record<string, (value: unknown) => unknown> = {
+  string: (value) => JSON.parse(value as string),
+  undefined: () => undefined
+};
 
 /** A fake clock: sleeping advances it, so a deadline is reached without waiting. */
 function fakeClock() {

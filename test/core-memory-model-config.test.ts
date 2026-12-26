@@ -79,10 +79,16 @@ test("rejects unknown memory model benchmark profiles", () => {
   );
 });
 
-test("shares unchanged models and isolates only experimental model caches", async () => {
+test("shares unchanged models and isolates only experimental model caches", async (t) => {
   const info = await tempWorkspace();
-  const previousProfile = process.env[MEMORY_MODEL_BENCHMARK_PROFILE_ENV];
-  delete process.env[MEMORY_MODEL_BENCHMARK_PROFILE_ENV];
+  const savedEnv = process.env;
+  t.after(() => {
+    process.env = savedEnv;
+  });
+  process.env = {
+    ...savedEnv,
+    [MEMORY_MODEL_BENCHMARK_PROFILE_ENV]: undefined
+  };
   const baselineEmbedding = localModelCachePath(info, "embedding");
   const baselineReranking = localModelCachePath(info, "reranking");
 
@@ -99,8 +105,4 @@ test("shares unchanged models and isolates only experimental model caches", asyn
     localModelCachePath(info, "reranking").replaceAll("\\", "/"),
     /memory-models\/experiments\/onnx-community--bge-reranker-v2-m3-ONNX$/
   );
-
-  if (previousProfile)
-    process.env[MEMORY_MODEL_BENCHMARK_PROFILE_ENV] = previousProfile;
-  if (!previousProfile) delete process.env[MEMORY_MODEL_BENCHMARK_PROFILE_ENV];
 });

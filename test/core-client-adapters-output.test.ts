@@ -4,8 +4,10 @@ import {
   adapterFor,
   claudeCodeAdapter,
   type ParseResult,
-  type RunOutcome
+  type RunOutcome,
+  type SupervisionAdapter
 } from "../src/core/client-adapters.js";
+import { codexAppServerAdapter } from "../src/core/codex-adapter.js";
 
 const SESSION = "5f0c2a6e-8d1b-4c3a-9e7f-2b6d4a1c0e88";
 
@@ -209,17 +211,17 @@ for (const row of failureRows) {
 const adapterRows: {
   name: string;
   client: string | undefined;
-  expected: typeof claudeCodeAdapter | undefined;
+  expected: SupervisionAdapter | undefined;
 }[] = [
   {
-    name: "claude-code has its adapter",
+    name: "claude-code has its headless adapter",
     client: "claude-code",
     expected: claudeCodeAdapter
   },
   {
-    name: "codex has no adapter until F5",
+    name: "codex has its App Server adapter",
     client: "codex",
-    expected: undefined
+    expected: codexAppServerAdapter
   },
   {
     name: "an unknown client has no adapter",

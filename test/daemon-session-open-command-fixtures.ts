@@ -27,7 +27,8 @@ export async function startDaemonWithAgents(
     presence: {
       hostId: HOST,
       now: () => NOW,
-      runAgents: async () => agentsJson
+      runAgents: async () => agentsJson,
+      readCodexProcesses: async () => ({ status: "available", resumes: [] })
     },
     registry: {
       now: () => iso(NOW),

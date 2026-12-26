@@ -8,8 +8,10 @@ import {
   withWorkspaceWriteLock,
   workspaceWriteLockActive,
   workspaceWriteLockPath,
-  writeFileAtomically
+  writeFileAtomically,
+  writeLockEvents
 } from "../src/core/write-coordination.js";
+import { waitUntil } from "./wait-until.js";
 
 async function tempMarcPath(): Promise<string> {
   const workspace = await fs.mkdtemp(
@@ -49,8 +51,15 @@ test("serializes writers targeting the same workspace resource", async () => {
     events.push("second-start");
     events.push("second-end");
   });
-  await new Promise((resolve) => setTimeout(resolve, 25));
-
+  // A later attempt through the same lock finds it still held, so the queued second writer has not entered.
+  const probe = await tryWithWorkspaceWriteLock(
+    marcPath,
+    "thread:shared",
+    async () => {
+      events.push("probe-start");
+    }
+  );
+  assert.equal(probe.acquired, false);
   assert.deepEqual(events, ["first-start"]);
 
   releaseFirst.resolve();
@@ -180,4 +189,39 @@ test("replaces files only after complete content has been written", async () => 
   assert.equal(await fs.readFile(targetPath, "utf8"), "new complete content");
   const directory = await fs.readdir(path.dirname(targetPath));
   assert.deepEqual(directory, ["CHAT.md"]);
+});
+
+test("a lock attempt that finds the resource held emits contended with it, and an uncontended resource emits nothing", async (t) => {
+  const marcPath = await tempMarcPath();
+  const holding = deferred();
+  const release = deferred();
+  const holder = withWorkspaceWriteLock(
+    marcPath,
+    "thread:contended",
+    async () => {
+      holding.resolve();
+      await release.promise;
+    }
+  );
+  await holding.promise;
+  const seen: string[] = [];
+  const onContended = (resource: string): void => {
+    seen.push(resource);
+  };
+  writeLockEvents.on("contended", onContended);
+  t.after(() => {
+    writeLockEvents.off("contended", onContended);
+  });
+  const waiter = withWorkspaceWriteLock(
+    marcPath,
+    "thread:contended",
+    async () => undefined,
+    { retryDelayMs: 5 }
+  );
+  await waitUntil(() => seen.includes("thread:contended"));
+  release.resolve();
+  await holder;
+  await waiter;
+  await withWorkspaceWriteLock(marcPath, "thread:free", async () => undefined);
+  assert.ok(seen.every((resource) => resource === "thread:contended"));
 });

@@ -1,5 +1,6 @@
 import * as React from "react";
 import { Copy } from "lucide-react";
+import { REASON_LABELS, reasonTextOf } from "./thread-session-reasons.js";
 import type {
   SessionBindingSummary,
   SessionStateName,
@@ -11,10 +12,8 @@ import type {
 type Tone = "online" | "attention" | "neutral" | "posted";
 
 /** Dispatch table: session state to its dot tone, and to the reason its Copy button is blocked. */
-const STATE_ROWS: Record<
-  SessionStateName,
-  { tone: Tone; copyBlocked?: string }
-> = {
+type StateRow = { tone: Tone; copyBlocked?: string };
+const STATE_ROWS: Record<SessionStateName, StateRow> = {
   unbound: { tone: "neutral" },
   online: { tone: "online", copyBlocked: "Session already open" },
   reserved: { tone: "attention", copyBlocked: "Session reserved" },
@@ -25,15 +24,24 @@ const STATE_ROWS: Record<
 
 /** Dispatch table: a block set by the client rather than the state, by the view's reason, to its tooltip. */
 const COPY_BLOCKS: Partial<Record<string, string>> = {
-  unsupported_client: "Only Claude Code sessions are supported for now."
+  unsupported_client:
+    "Only Claude Code and Codex sessions are supported for now.",
+  native_session_pending: "Copy waits until Codex names the session.",
+  no_session: "No session to copy yet. Mention the profile to start one."
 };
 
-/** The tooltip that disables Copy: the client block first, then the state block. */
+/**
+ * The tooltip that disables Copy: the client block first, then the state block, then the no-session block for a slot
+ * with no command to copy. A remote copy the daemon has offered
+ * (`copyRemote`) is not blocked by the state: the daemon checks the state again on the click, so the flag is not a
+ * permanent grant. The client block and the pending native id still apply.
+ */
 function copyBlockOf(slot: ThreadSessionSlot): string | undefined {
-  return (
-    COPY_BLOCKS[slot.copyBlockedReason ?? ""] ??
-    STATE_ROWS[slot.state].copyBlocked
-  );
+  const client = COPY_BLOCKS[slot.copyBlockedReason ?? ""];
+  if (client !== undefined || slot.copyRemote !== undefined) return client;
+  const state = STATE_ROWS[slot.state].copyBlocked;
+  if (state !== undefined || slot.copyCommand !== undefined) return state;
+  return COPY_BLOCKS.no_session;
 }
 
 /** Dispatch table: daemon reason code to the short label an unknown or conflict row shows. */
@@ -55,7 +63,15 @@ const SHORT_REASONS: Partial<Record<string, string>> = {
   lease_alive_unlisted: "lease not listed",
   no_proof: "no live proof",
   recorded_conflict: "conflict recorded",
-  registry_invalid: "registry invalid"
+  registry_invalid: "registry invalid",
+  resume_processes_conflict: "two Codex processes",
+  command_line_unreadable: "process command unreadable",
+  table_unavailable: "process table unavailable",
+  host_unproven: "host unproven",
+  hosted_generation_stale: "host changed",
+  reservation_expired_unproven: "reservation expired",
+  lease_expired_host_alive: "call expired",
+  idle_no_call: "idle, no recent call"
 };
 
 type ShortLabel = (slot: ThreadSessionSlot) => string;
@@ -85,34 +101,19 @@ function reasonLabel(fallback: string): ShortLabel {
   return (slot) => SHORT_REASONS[slot.details.reason] ?? fallback;
 }
 
-const REASON_LABELS: Record<string, string> = {
-  no_binding: "No session has been linked to this thread yet.",
-  other_host: "The linked session belongs to another host.",
-  agents_unavailable: "The Claude Code process list is unavailable.",
-  two_processes: "Two Claude Code processes share the linked session.",
-  reservation_active: "A launch is reserved and waiting for its client.",
-  owner_listed: "The linked session is running.",
-  session_changed: "The linked process now runs a different session.",
-  session_resumed: "The linked session was resumed in a new process.",
-  identity_unproven: "The linked session could not be matched to a process.",
-  reservation_expired: "The reservation expired before a client claimed it.",
-  reservation_unproven: "The reservation cannot be confirmed yet.",
-  released: "The session was released and its process is gone.",
-  released_unproven:
-    "The session was released, but the process list cannot confirm it ended.",
-  owner_absent: "The linked process is no longer running.",
-  lease_alive_unlisted:
-    "A live client holds this session, but the process list does not show it.",
-  no_proof: "There is no live evidence for this session.",
-  recorded_conflict: "A conflicting session was recorded and is still running.",
-  registry_invalid: "The session registry is invalid, so the state is unknown."
-};
-
 const UNKNOWN_REASON = "Unknown session state.";
 
+export { reasonTextOf };
+
+/** The short label an unknown or conflict row shows for a reason. Undefined when the table does not name the reason. */
+export function shortReasonOf(reason: string): string | undefined {
+  return SHORT_REASONS[reason];
+}
+
 const ORIGIN_LABELS: Record<SessionBindingSummary["origin"], string> = {
-  open: "Opened with marc open",
-  adopted: "Adopted from a session outside mARC"
+  open: "Opened by mARC",
+  supervisor: "Started by the mARC daemon",
+  adopted: "Linked when the session first called mARC"
 };
 
 /** Copies the native command of the slot. A blocked slot copies nothing, and the UI never builds a command. */
@@ -135,11 +136,13 @@ function toneOf(slot: ThreadSessionSlot): Tone {
 export function ThreadSessionRow({
   slot,
   t,
-  onCopy
+  onCopy,
+  onCopyRemote
 }: {
   slot: ThreadSessionSlot;
   t: Translate;
   onCopy: (text: string) => void;
+  onCopyRemote?: (slot: ThreadSessionSlot) => void;
 }) {
   const blocked = copyBlockOf(slot);
   return (
@@ -163,12 +166,22 @@ export function ThreadSessionRow({
         aria-label={t("Copy command")}
         title={t(blocked ?? "Copy command")}
         disabled={blocked !== undefined}
-        onClick={() => copySlotCommand(slot, onCopy)}
+        onClick={() => copyAction(slot, onCopy, onCopyRemote)}
       >
         <Copy size={14} aria-hidden="true" />
       </button>
     </li>
   );
+}
+
+/** A remote slot asks the daemon for its line on click; any other slot copies the text it carries. */
+export function copyAction(
+  slot: ThreadSessionSlot,
+  onCopy: (text: string) => void,
+  onCopyRemote?: (slot: ThreadSessionSlot) => void
+): void {
+  if (slot.copyRemote !== undefined) return onCopyRemote?.(slot);
+  copySlotCommand(slot, onCopy);
 }
 
 function subLine(slot: ThreadSessionSlot, t: Translate): string {

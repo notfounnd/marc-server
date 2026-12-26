@@ -37,10 +37,10 @@ test("the complement adds the pairs of a group, and leaves the universe, the sco
   // The token group is out of the matrix of the case: its records and their pairs have no score yet.
   const prepared = outOfScope(capture);
   await fs.writeFile(file, `${JSON.stringify(prepared)}\n`);
+  const TARGET_TOKENS: Record<string, string[]> = { [CASE]: [THREAD_TOKEN] };
   const targets: ComplementTargets = new Map(
     prepared.cases.map(
-      (item) =>
-        [item.id, new Set(item.id === CASE ? [THREAD_TOKEN] : [])] as const
+      (item) => [item.id, new Set(TARGET_TOKENS[item.id])] as const
     )
   );
 
@@ -115,11 +115,14 @@ test("the complement adds the pairs of a group, and leaves the universe, the sco
 
 /** The capture with the token group out of the matrix of the case: its records and their pairs lose the score. */
 function outOfScope(capture: CaptureFile): CaptureFile {
+  const target = capture.cases.find((item) => item.id === CASE);
+  assert.ok(target !== undefined, `The capture has no case ${CASE}.`);
+  const SCOPED: Record<string, CapturedCase> = {
+    [CASE]: withoutGroup(capture, target as CapturedCase)
+  };
   return {
     ...capture,
-    cases: capture.cases.map((item) =>
-      item.id === CASE ? withoutGroup(capture, item) : item
-    )
+    cases: capture.cases.map((item) => ({ ...item, ...SCOPED[item.id] }))
   };
 }
 

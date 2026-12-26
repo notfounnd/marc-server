@@ -11,7 +11,8 @@ import { json, readBody } from "./http.js";
 import { threadFor } from "./route-targets.js";
 import { declineIn } from "./supervision-decline.js";
 import { DEFAULT_SUPERVISION_OPTIONS } from "./supervision-runner.js";
-import { startIn, type StartAction } from "./supervision-start.js";
+import { startIn } from "./supervision-start.js";
+import type { RouteAction } from "./supervision-start-rules.js";
 
 type RouteMatch = RegExpExecArray;
 
@@ -56,7 +57,7 @@ async function getRunNotice(
   return json(context.response, 200, notice);
 }
 
-function startRoute(action: StartAction): ActivationRoute {
+function startRoute(action: RouteAction): ActivationRoute {
   return {
     method: "POST",
     pattern: new RegExp(`${SUPERVISION_PREFIX}/${action}$`),
@@ -68,7 +69,7 @@ function startRoute(action: StartAction): ActivationRoute {
 async function postStart(
   context: ActivationRouteContext,
   match: RouteMatch,
-  action: StartAction
+  action: RouteAction
 ): Promise<void> {
   const target = await threadFor(context, match[1], match[2]);
   if (!target) return;

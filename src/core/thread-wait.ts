@@ -1,3 +1,4 @@
+import { DAEMON_WINDOW_MS } from "./daemon-retry.js";
 import { reconcileMentions, type WaitDecision } from "./thread-mentions.js";
 import type { ChatMessage } from "./types.js";
 
@@ -31,10 +32,17 @@ export type ReservationReply = {
   reason?: string;
 };
 
+/**
+ * A failed port call. Absent `transient` means the failure is final: the wait ends at once. A transient
+ * failure (a timeout, a dropped connection, a 5xx, an unreadable reply, or a daemon state that is briefly
+ * unreadable) is retried on the next poll, before the first answer and after it. It ends the wait only when
+ * it lasts the whole daemon window.
+ */
 export type PortFailure = {
   ok: false;
   status: "daemon_unavailable" | "error";
   reason: string;
+  transient?: true;
 };
 
 export type PortCheck = { ok: true } | PortFailure;
@@ -44,8 +52,8 @@ export type PortReplies =
   | PortFailure;
 
 /**
- * The governed port. The loop calls `check` on every governed tick, so a lost daemon ends the wait
- * on the next tick, and `reserve` for the eligible mentions, in order, with one run id.
+ * The governed port. The loop calls `check` on every governed tick, so a lost daemon is seen at once and ends
+ * the wait only when it lasts the daemon window. `reserve` then runs for the eligible mentions, in order, with one run id.
  */
 export type ReservationPort = {
   check(): Promise<PortCheck>;
@@ -59,6 +67,8 @@ export type WaitDeps = {
   timers: WaitTimers;
   /** Used only in a governed thread. Absent means a governed thread cannot be served. */
   reservations?: ReservationPort;
+  /** The clock of the daemon window, in milliseconds. Defaults to Date.now; tests inject their own. */
+  now?: () => number;
 };
 
 export type WaitOptions = {
@@ -69,6 +79,10 @@ export type WaitOptions = {
   timeoutMs: number;
   pollMs: number;
   signal: AbortSignal;
+  /** A delegated wait only exists in a governed thread; any other state refuses it. */
+  delegated?: boolean;
+  /** The continuous outage that ends a governed wait. Defaults to DAEMON_WINDOW_MS. */
+  daemonWindowMs?: number;
 };
 
 type MentionFields = Omit<
@@ -135,6 +149,8 @@ class WaitLoop {
   private timeout: WaitTimer | undefined;
   private poll: WaitTimer | undefined;
   private lastHeld: ReservationReply[] | undefined;
+  /** The clock reading of the first failure of the current run of failures; undefined when the daemon answered. */
+  private failingSince: number | undefined;
   private readonly onAbort = (): void => this.settle({ status: "interrupted" });
 
   constructor(
@@ -197,6 +213,12 @@ class WaitLoop {
     policyActive: boolean
   ): Promise<void> {
     if (policyActive && !closed) return this.governed(messages);
+    if (this.options.delegated === true) {
+      return this.settle({
+        status: "error",
+        error: "wait_id_requires_governed_thread"
+      });
+    }
     const decision = reconcileMentions(this.input(messages, closed));
     if (decision.status === "waiting") return;
     this.settle(decision);
@@ -210,12 +232,9 @@ class WaitLoop {
       return;
     }
     const check = await port.check();
-    if (!check.ok) {
-      this.settle({ status: check.status, error: check.reason });
-      return;
-    }
+    if (!check.ok) return this.contactFailed(check);
     const decision = reconcileMentions(this.input(messages, false));
-    if (decision.status === "waiting") return;
+    if (decision.status === "waiting") return this.answered();
     if (decision.status === "thread_closed") return this.settle(decision);
     if (decision.status === "cursor_not_found") return this.settle(decision);
     await this.reserveFor(port, fieldsOf(decision));
@@ -226,10 +245,8 @@ class WaitLoop {
     fields: MentionFields
   ): Promise<void> {
     const result = await port.reserve(fields.messageIds);
-    if (!result.ok) {
-      this.settle({ status: result.status, error: result.reason });
-      return;
-    }
+    if (!result.ok) return this.contactFailed(result);
+    this.answered();
     const summary = summaryOf(result.replies);
     const outcome = GOVERNED_STEP[summary](fields, result.replies);
     if (outcome === undefined) {
@@ -239,6 +256,32 @@ class WaitLoop {
       return;
     }
     this.settle(outcome);
+  }
+
+  /**
+   * A failed daemon call. A final failure ends the wait at once. A transient failure waits for the next poll,
+   * before the first answer and after it, and it ends the wait only when the daemon stayed unanswered for the
+   * whole window, counted from the first failure. Meanwhile no mention is released, since a reservation is
+   * never sent without a successful check.
+   */
+  private contactFailed(failure: PortFailure): void {
+    if (failure.transient !== true) {
+      this.settle({ status: failure.status, error: failure.reason });
+      return;
+    }
+    const now = (this.deps.now ?? Date.now)();
+    this.failingSince ??= now;
+    const windowMs = this.options.daemonWindowMs ?? DAEMON_WINDOW_MS;
+    if (now - this.failingSince < windowMs) return;
+    this.settle({
+      status: failure.status,
+      error: `unavailable_for_window: ${failure.reason}`
+    });
+  }
+
+  /** A tick in which the daemon answered in full clears the failure window. */
+  private answered(): void {
+    this.failingSince = undefined;
   }
 
   private input(messages: ChatMessage[], closed: boolean) {

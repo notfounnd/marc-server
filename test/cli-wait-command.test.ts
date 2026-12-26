@@ -8,7 +8,7 @@ import {
   mention,
   nothing,
   runScenario,
-  sleep,
+  untilWaitHeld,
   type Scenario
 } from "./cli-wait-fixtures.js";
 import fs from "node:fs/promises";
@@ -25,7 +25,7 @@ const SCENARIOS: Scenario[] = [
       SESSION
     ],
     whileRunning: async (fx) => {
-      await sleep(1500);
+      await untilWaitHeld(fx.info.marcPath, fx.threadId);
       await mention(fx, "claude-software-architect", "architect", MENTION_BODY);
     },
     expected: { status: "mention", exitCode: 0, sessionLock: "held" }

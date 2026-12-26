@@ -1,5 +1,6 @@
 import { Client } from "@modelcontextprotocol/client";
 import { McpTestProcess, toolJson } from "./mcp-process.js";
+import { waitUntil } from "./wait-until.js";
 
 export type SessionClient = {
   call<Result>(name: string, args: Record<string, unknown>): Promise<Result>;
@@ -35,16 +36,18 @@ export async function startSessionClient(input: {
   };
 }
 
-/** Reads a value a fixed number of times, so the test body has no conditional. */
-export async function sampleFor<T>(
-  count: number,
-  intervalMs: number,
-  read: () => Promise<T>
-): Promise<T[]> {
-  const samples: T[] = [];
-  for (let index = 0; index < count; index += 1) {
-    await new Promise((resolve) => setTimeout(resolve, intervalMs));
-    samples.push(await read());
-  }
-  return samples;
+/** Reads until the value satisfies the state the test expects, and returns that value. */
+export async function readUntil<T>(
+  read: () => Promise<T>,
+  done: (value: T) => boolean
+): Promise<T> {
+  let value: T | undefined;
+  await waitUntil(
+    async () => {
+      value = await read();
+      return done(value);
+    },
+    { timeoutMs: 20_000, intervalMs: 50, describe: () => "The expected state" }
+  );
+  return value as T;
 }

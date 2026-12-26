@@ -6,7 +6,11 @@ import type {
   SupervisionTurn
 } from "../core/activation-supervision-types.js";
 import type { PermissionRequestView } from "../core/supervision-permissions.js";
-import type { ActivitySupervision } from "../core/thread-activity-markdown.js";
+import type {
+  ActivitySupervision,
+  TokenCount
+} from "../core/thread-activity-markdown.js";
+import type { TokenTotalsRecord } from "../core/session-slots.js";
 import { startRefusalOf, type StartAction } from "./supervision-start.js";
 
 /**
@@ -27,6 +31,8 @@ export type SupervisionCardView = {
   deadlineAt?: string;
   /** The turn's cost in USD as the client reported it. Present once the card has an outcome. */
   costUsd?: number;
+  /** The turn's tokens for a Codex turn: the total and the cached part of its input. Absent when not counted. */
+  tokens?: TokenCount;
   /** The whole minutes a failed turn was allowed to run. Absent when the card lacks one of its two instants. */
   turnMinutes?: number;
   /** True when the start rule accepts Retry for this card now. */
@@ -80,6 +86,7 @@ function viewOf(
     permissions: permissionsOf(record, openOf),
     ...deadlineFieldOf(record),
     ...costFieldOf(record),
+    ...tokensFieldOf(record),
     ...turnMinutesFieldOf(record),
     canRetry: offers(record, "retry", attemptCap),
     canContinue: offers(record, "continue", attemptCap)
@@ -105,6 +112,39 @@ function deadlineFieldOf(record: SupervisionRecord): { deadlineAt?: string } {
 function costFieldOf(record: SupervisionRecord): { costUsd?: number } {
   const costUsd = record.outcome?.costUsd;
   return costUsd === undefined ? {} : { costUsd };
+}
+
+/** The turn's tokens, only when the count was read. A turn without a count shows nothing, never zero. */
+function tokensFieldOf(record: SupervisionRecord): { tokens?: TokenCount } {
+  const tokens = tokenCountOf(record.outcome?.tokens);
+  return tokens === undefined ? {} : { tokens };
+}
+
+/**
+ * The total of one turn's tokens: input plus output, since cached input is a subset of input and is not added
+ * again. Undefined when the count was not read.
+ */
+export function tokenCountOf(
+  tokens: TokenTotalsRecord | undefined
+): TokenCount | undefined {
+  if (tokens === undefined) return undefined;
+  return { total: tokens.input + tokens.output, cached: tokens.cachedInput };
+}
+
+/** The tokens of the thread's counted turns, summed. Absent when no turn has a count: absence is not zero. */
+function tokenTotalFieldOf(records: readonly SupervisionRecord[]): {
+  tokens?: TokenCount;
+} {
+  const counts = records
+    .map((record) => tokenCountOf(record.outcome?.tokens))
+    .filter((count): count is TokenCount => count !== undefined);
+  if (counts.length === 0) return {};
+  return {
+    tokens: counts.reduce((sum, count) => ({
+      total: sum.total + count.total,
+      cached: sum.cached + count.cached
+    }))
+  };
 }
 
 function turnMinutesFieldOf(record: SupervisionRecord): {
@@ -137,8 +177,9 @@ function offers(
 }
 
 /**
- * The counts Activity keeps: the turns the supervisor started, the failed cards, the expired cards and the
- * estimated cost of the turns. Only counts and a sum. No id, pid or host is kept here.
+ * The counts Activity keeps: the turns the supervisor started, the failed cards, the expired cards, the
+ * estimated cost of the Claude turns and the tokens of the Codex turns. The two are never added together.
+ * Only counts and sums. No id, pid or host is kept here.
  */
 export function supervisionCountsOf(
   state: SupervisionState | undefined
@@ -151,8 +192,21 @@ export function supervisionCountsOf(
     costUsd: records.reduce(
       (sum, record) => sum + (record.outcome?.costUsd ?? 0),
       0
-    )
+    ),
+    ...tokenTotalFieldOf(records),
+    ...hostedFieldOf(records)
   };
+}
+
+/** The hosted deliveries that reached done, when there is one. Absent otherwise, as the tokens are. */
+function hostedFieldOf(records: readonly SupervisionRecord[]): {
+  hostedDeliveries?: number;
+} {
+  const count = records.filter(
+    (record) => record.turn?.hosted === true && record.status === "done"
+  ).length;
+  if (count === 0) return {};
+  return { hostedDeliveries: count };
 }
 
 function countOf(
