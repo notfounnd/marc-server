@@ -59,12 +59,9 @@ test("purge preserves the generation published before the operation lock callbac
   t.mock.method(
     fs,
     "readFile",
-    async (
-      filePath: Parameters<typeof fs.readFile>[0],
-      options?: Parameters<typeof fs.readFile>[1]
-    ) => {
-      const content = await originalReadFile(filePath, options);
-      onManifestRead.get(path.resolve(String(filePath)))?.(content);
+    async (...args: Parameters<typeof fs.readFile>) => {
+      const content = await originalReadFile(...args);
+      onManifestRead.get(path.resolve(String(args[0])))?.(content);
       return content;
     }
   );
@@ -147,12 +144,9 @@ test("busy purge does not read the manifest or remove unused resources", async (
   t.mock.method(
     fs,
     "readFile",
-    async (
-      filePath: Parameters<typeof fs.readFile>[0],
-      options?: Parameters<typeof fs.readFile>[1]
-    ) => {
-      onManifestPathRead.get(path.resolve(String(filePath)))?.();
-      return originalReadFile(filePath, options);
+    async (...args: Parameters<typeof fs.readFile>) => {
+      onManifestPathRead.get(path.resolve(String(args[0])))?.();
+      return originalReadFile(...args);
     }
   );
 

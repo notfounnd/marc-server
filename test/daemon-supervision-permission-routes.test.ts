@@ -1,6 +1,5 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import type { ProcessTableRead } from "../src/core/process-table.js";
 import {
   DENY,
   PERMISSION_TIMEOUT_MS
@@ -22,92 +21,12 @@ import {
   dropBinding,
   RUN,
   seedBinding,
-  TABLE_CHILD,
-  TARGET_BY_STATE,
+  TURN_CHAIN,
+  turnPresence,
   VALID_BODY,
-  rowsOf,
   runnerOf,
   targetOf
 } from "./daemon-supervision-permission-fixtures.js";
-
-type CreateRow = {
-  name: string;
-  state: "live" | "absent";
-  table: ProcessTableRead;
-  body: Record<string, unknown>;
-  status: number;
-};
-
-const CREATE_ROWS: CreateRow[] = [
-  {
-    name: "a run that is not live is 404",
-    state: "absent",
-    table: TABLE_CHILD,
-    body: VALID_BODY,
-    status: 404
-  },
-  {
-    name: "a claim from another parent is 403",
-    state: "live",
-    table: TABLE_CHILD,
-    body: { ...VALID_BODY, ppid: 9999 },
-    status: 403
-  },
-  {
-    name: "a process table that lists the MCP process under another parent is 403",
-    state: "live",
-    table: rowsOf([{ pid: 5000, ppid: 1111 }]),
-    body: VALID_BODY,
-    status: 403
-  },
-  {
-    name: "a process table without the MCP process is 403",
-    state: "live",
-    table: rowsOf([]),
-    body: VALID_BODY,
-    status: 403
-  },
-  {
-    name: "a direct child of the turn is accepted",
-    state: "live",
-    table: TABLE_CHILD,
-    body: VALID_BODY,
-    status: 201
-  },
-  {
-    name: "an unavailable process table leaves the parent claim to decide",
-    state: "live",
-    table: { status: "unavailable", reason: "command_failed" },
-    body: VALID_BODY,
-    status: 201
-  },
-  {
-    name: "a body without the tool use id is 400",
-    state: "live",
-    table: TABLE_CHILD,
-    body: { pid: 5000, ppid: 4242, toolName: "Write", input: {} },
-    status: 400
-  }
-];
-
-for (const row of CREATE_ROWS) {
-  test(`supervision permissions route: create, ${row.name}`, async (t) => {
-    const thread = await supervisedThread(t, {
-      supervision: {
-        runner: runnerOf(() => TARGET_BY_STATE[row.state](thread))
-      },
-      processes: { list: async () => row.table }
-    });
-    await seedBinding(thread);
-    const reply = await send(
-      thread.daemon.baseUrl,
-      "POST",
-      `/api/supervision/runs/${RUN}/permissions`,
-      row.body
-    );
-    assert.equal(reply.status, row.status);
-  });
-}
 
 type BindingRow = {
   name: string;
@@ -158,7 +77,7 @@ for (const row of BINDING_ROWS) {
       supervision: {
         runner: runnerOf(() => targetOf(thread))
       },
-      processes: { list: async () => TABLE_CHILD }
+      presence: turnPresence()
     });
     await row.seed(thread);
     const reply = await send(
@@ -228,11 +147,11 @@ for (const row of RACE_ROWS) {
         runner: runnerOf(() => race.reported.target),
         permissions: race.permissions
       },
-      processes: {
-        list: async () => {
+      presence: {
+        readClientChain: async () => {
           reached.open();
           await released.wait;
-          return TABLE_CHILD;
+          return TURN_CHAIN;
         }
       }
     });
@@ -262,7 +181,7 @@ test("supervision permissions route: a panel decision answers the MCP poll once,
       runner: runnerOf(() => targetOf(thread)),
       permissions
     },
-    processes: { list: async () => TABLE_CHILD }
+    presence: turnPresence()
   });
   await seedBinding(thread);
   const create = () =>

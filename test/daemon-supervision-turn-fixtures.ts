@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { spawn, type ChildProcess } from "node:child_process";
+import { spawn } from "node:child_process";
 import fs from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
@@ -13,6 +13,9 @@ import { recallMemory } from "../src/core/workspace-memory.js";
 import { registerAgent } from "../src/core/workspace.js";
 import type { ThreadFile } from "../src/daemon/thread-store.js";
 import type { ProcessTablePort } from "../src/daemon/process-table-os.js";
+import type { ChainPort } from "../src/core/client-chain-os.js";
+import type { Clock, ScheduledTimer } from "./daemon-supervision-clock.js";
+export { advance, type Clock } from "./daemon-supervision-clock.js";
 import type {
   SupervisionOptions,
   SupervisionRunner
@@ -23,7 +26,9 @@ import type {
 } from "../src/daemon/supervision-turn-process.js";
 import {
   ARCHITECT,
+  CHAIN_NOT_INJECTED,
   registered,
+  removeWorkspace,
   send,
   TOKEN,
   workspaceWithThread,
@@ -35,7 +40,6 @@ import {
   SECOND,
   START_MS
 } from "./daemon-supervision-fixtures.js";
-import { removeWorkspace } from "./daemon-session-http-fixtures.js";
 import { waitUntil } from "./wait-until.js";
 
 /** The stand-in for `claude -p`, run with the node executable and no shell. */
@@ -50,20 +54,6 @@ export const TEST_HEARTBEAT_MS = 5 * MINUTE_MS;
 /** The default time limit of a turn, in minutes. */
 export const TURN_MINUTES = 60;
 const POLICY_BODY = { enabled: true, attemptCap: 2, pendingTtlMinutes: 1440 };
-
-/**
- * The fake clock: the instant, the timers scheduled on it, and the processes launched. onLaunch runs just
- * before each launch, so a test can change the state the turn's next step reads.
- */
-export type Clock = {
-  ms: number;
-  timers: ScheduledTimer[];
-  launches: number;
-  children: ChildProcess[];
-  onLaunch?: () => void;
-};
-
-type ScheduledTimer = { at: number; fire: () => void; cleared: boolean };
 
 export function turnPorts(clock: Clock): TurnPorts {
   return {
@@ -85,27 +75,6 @@ export function turnPorts(clock: Clock): TurnPorts {
     },
     heartbeatMs: TEST_HEARTBEAT_MS
   };
-}
-
-/** Moves the fake clock forward, firing every timer that comes due on the way, in order. */
-export function advance(clock: Clock, ms: number): void {
-  const target = clock.ms + ms;
-  for (
-    let due = nextDue(clock, target);
-    due !== undefined;
-    due = nextDue(clock, target)
-  ) {
-    clock.timers = clock.timers.filter((timer) => timer !== due);
-    clock.ms = due.at;
-    due.fire();
-  }
-  clock.ms = target;
-}
-
-function nextDue(clock: Clock, target: number): ScheduledTimer | undefined {
-  return clock.timers
-    .filter((timer) => !timer.cleared && timer.at <= target)
-    .sort((left, right) => left.at - right.at)[0];
 }
 
 export type TurnDaemon = {
@@ -133,7 +102,8 @@ const LAUNCH: Record<
 export async function startWith(
   clock: Clock,
   extra: Partial<SupervisionOptions>,
-  processes?: ProcessTablePort
+  processes?: ProcessTablePort,
+  readClientChain: ChainPort = async () => CHAIN_NOT_INJECTED
 ): Promise<TurnDaemon> {
   const dataDir = await fs.mkdtemp(
     path.join(os.tmpdir(), "marc-supervision-turn-")
@@ -146,7 +116,8 @@ export async function startWith(
       hostId: "supervision-host",
       now: () => clock.ms,
       runAgents: async () => "[]",
-      readCodexProcesses: async () => ({ status: "available", resumes: [] })
+      readCodexProcesses: async () => ({ status: "available", resumes: [] }),
+      readClientChain
     },
     registry: {
       now: () => isoOf(clock.ms),
@@ -189,11 +160,13 @@ export type TurnThread = {
 export async function turnThread(
   t: { after(fn: () => unknown): void },
   launch: "production" | "held",
-  processes?: ProcessTablePort
+  processes?: ProcessTablePort,
+  readClientChain?: ChainPort
 ): Promise<TurnThread> {
   const clock: Clock = { ms: START_MS, timers: [], launches: 0, children: [] };
   const held: SupervisionRecord[] = [];
-  const daemon = await startWith(clock, LAUNCH[launch](held), processes);
+  const extra = LAUNCH[launch](held);
+  const daemon = await startWith(clock, extra, processes, readClientChain);
   t.after(() => daemon.close());
   const ws = await workspaceWithThread();
   t.after(() => removeWorkspace(ws.root));

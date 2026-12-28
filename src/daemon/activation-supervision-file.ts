@@ -49,6 +49,7 @@ function isOptionalTurn(value: unknown): boolean {
     typeof value.continuation === "boolean" &&
     (value.pid === undefined || isCount(value.pid)) &&
     isOptionalText(value.startedAt) &&
+    isOptionalText(value.osStartedAt) &&
     (value.auto === undefined || typeof value.auto === "boolean")
   );
 }

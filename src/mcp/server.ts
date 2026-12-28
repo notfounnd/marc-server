@@ -10,8 +10,10 @@ import { disposeMemoryProviders } from "../core/workspace-memory.js";
 import { registerAgentTools } from "./agent-tools.js";
 import { startDaemonLeaseHeartbeat } from "./daemon.js";
 import { registerMemoryTools } from "./memory-tools.js";
+import { CLIENT_INFO_META_KEY } from "./call-identity.js";
 import {
   createSessionIdentity,
+  hasClaudeSession,
   type SessionIdentity
 } from "./session-identity.js";
 import { registerListenerTool } from "./listener-tool.js";
@@ -26,7 +28,6 @@ const SUPPORTED_PROTOCOL_VERSIONS = ["2026-07-28"];
 const PROTOCOL_VERSION_META_KEY = "io.modelcontextprotocol/protocolVersion";
 const CLIENT_CAPABILITIES_META_KEY =
   "io.modelcontextprotocol/clientCapabilities";
-const CLIENT_INFO_META_KEY = "io.modelcontextprotocol/clientInfo";
 const PROCESS_PACKAGE_VERSION = loadPackageVersion();
 const PROTOCOL_VERSION_GUIDANCE = `mARC supports MCP ${SUPPORTED_PROTOCOL_VERSIONS.join(", ")} only. Check your agent harness documentation for protocol support and any required configuration or upgrade.`;
 type StdioMessage = Parameters<
@@ -94,6 +95,10 @@ function createProcessIdentity(): SessionIdentity {
 
 export async function runMcpServer(options: McpOptions = {}): Promise<void> {
   const identity = createProcessIdentity();
+  // Only a Claude session has a Claude client to read at startup; a Codex MCP starts no process read here. A permission
+  // request still reads the origin when it is used.
+  if (hasClaudeSession(process.env)) identity.origin.capture();
+  const serverOptions: McpOptions = { ...options, origin: identity.origin };
   const coordinator = new McpToolCoordinator(
     undefined,
     deadlineSourceOf(options),
@@ -134,7 +139,7 @@ export async function runMcpServer(options: McpOptions = {}): Promise<void> {
   process.stdin.once("close", stop);
   process.once("SIGINT", stop);
   process.once("SIGTERM", stop);
-  const handle = serveStdio(() => buildMcpServer(options, coordinator), {
+  const handle = serveStdio(() => buildMcpServer(serverOptions, coordinator), {
     legacy: "reject",
     transport,
     onerror: () => process.stderr.write("mARC MCP stdio transport error\n")

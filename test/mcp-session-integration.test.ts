@@ -15,6 +15,7 @@ import type { WorkspaceInfo } from "../src/core/types.js";
 import {
   readUntil,
   startSessionClient,
+  writeClaudeStandIn,
   type SessionClient
 } from "./mcp-session-fixtures.js";
 
@@ -30,7 +31,6 @@ const TOKEN = "mcp-session-secret";
 const ARCHITECT = "claude-software-architect";
 const SESSION_A = "aaaaaaaa-1111-4111-8111-111111111111";
 const SESSION_B = "bbbbbbbb-2222-4222-8222-222222222222";
-const STARTED_A = 1_793_747_271_627;
 const STARTED_B = 1_793_747_271_700;
 const OTHER_PARENT = 4242;
 
@@ -52,25 +52,28 @@ test("a real MCP session is adopted on message_post and a second session records
   );
   const root = await fs.mkdtemp(path.join(os.tmpdir(), "marc-mcp-session-ws-"));
   const config = await loadDaemonConfig({ dataDir, token: TOKEN, port: 0 });
-  // The MCP children of this test share its pid as parent. That pid is listed as SESSION_A with a
-  // start time, so the first adoption is verified. SESSION_B has its own parent pid.
-  const listing = [
-    {
-      pid: process.pid,
-      startedAt: STARTED_A,
-      sessionId: SESSION_A,
-      status: "idle"
-    },
-    {
-      pid: OTHER_PARENT,
-      startedAt: STARTED_B,
-      sessionId: SESSION_B,
-      status: "idle"
-    }
-  ];
+  // The MCP child of this test runs under a stand-in Claude Code process, which is the nearest Claude above it. The
+  // stand-in is listed as SESSION_A once it runs, so the first adoption is verified. SESSION_B has its own parent pid.
+  const standIn = { pid: 0, startedAt: 0 };
   const server = await createDaemonServer(config, {
     memoryRecall: recallMemory,
-    presence: { runAgents: async () => JSON.stringify(listing) }
+    presence: {
+      runAgents: async () =>
+        JSON.stringify([
+          {
+            pid: standIn.pid,
+            startedAt: standIn.startedAt,
+            sessionId: SESSION_A,
+            status: "idle"
+          },
+          {
+            pid: OTHER_PARENT,
+            startedAt: STARTED_B,
+            sessionId: SESSION_B,
+            status: "idle"
+          }
+        ])
+    }
   });
   await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
   const address = server.address();
@@ -114,9 +117,13 @@ test("a real MCP session is adopted on message_post and a second session records
     workspace: root,
     daemonUrl: baseUrl,
     token: TOKEN,
-    sessionId: SESSION_A
+    sessionId: SESSION_A,
+    standIn: await writeClaudeStandIn()
   });
   clients.push(first);
+  // Listed after the connect, so the stand-in's listed start follows its OS start by more than 1 ms.
+  standIn.pid = first.pid;
+  standIn.startedAt = Date.now();
   await first.call("workspace_bootstrap", {});
   const status = await readUntil(
     async () => {

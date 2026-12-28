@@ -13,7 +13,8 @@ const SECOND_THREAD = "01a1db97-ef96-75b0-b0f4-c37202718dae";
 const CLAUDE_CALL_ROWS: Array<{
   name: string;
   env: NodeJS.ProcessEnv;
-  expected: Record<string, unknown> | undefined;
+  /** The call's fields without its origin. An absent call has none. */
+  expected: Record<string, unknown>;
 }> = [
   {
     name: "a session in the environment is the Claude Code identity of a call with no thread",
@@ -29,19 +30,31 @@ const CLAUDE_CALL_ROWS: Array<{
   {
     name: "a blank session is absent",
     env: { CLAUDE_CODE_SESSION_ID: "   " },
-    expected: undefined
+    expected: {}
   },
   {
     name: "a missing session is absent",
     env: {},
-    expected: undefined
+    expected: {}
   }
 ];
+
+/** The call's fields without its process origin, which the origin tests judge. An absent call has no fields. */
+function fieldsWithoutOrigin(
+  call: object | undefined
+): Record<string, unknown> {
+  return Object.fromEntries(
+    Object.entries(call ?? {}).filter(([key]) => key !== "origin")
+  );
+}
 
 for (const row of CLAUDE_CALL_ROWS) {
   test(`session identity: ${row.name}`, () => {
     const identity = createSessionIdentity({ env: row.env, ...base });
-    assert.deepEqual(identity.callOf(undefined), row.expected);
+    assert.deepEqual(
+      fieldsWithoutOrigin(identity.callOf(undefined)),
+      row.expected
+    );
   });
 }
 

@@ -5,9 +5,9 @@ import {
   LISTENING_STALE_MS,
   createSessionPresence,
   mcpLeaseSources,
-  parseAgentsOutput,
-  resolveIdentityFrom
+  parseAgentsOutput
 } from "../src/daemon/presence.js";
+import { resolveIdentityFrom } from "../src/daemon/presence-claude.js";
 import type { AgentsSource } from "../src/core/session-slots.js";
 import type { DaemonLease } from "../src/core/types.js";
 import {

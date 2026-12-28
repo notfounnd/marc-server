@@ -10,11 +10,21 @@ import {
   denyWith,
   type PermissionDecision
 } from "../core/supervision-permissions.js";
+import type { OriginWire } from "../core/client-origin-wire.js";
+import { clientNameOf, isOtherClient } from "./call-identity.js";
+import { osClientOrigin, type ClientOrigin } from "./client-origin.js";
 import { daemonConnection, type DaemonConnection } from "./daemon.js";
 import type { McpOptions } from "./types.js";
 
-/** The longest one HTTP call to the daemon may take. The decision is read again on the next poll. */
-const CALL_TIMEOUT_MS = 5_000;
+/** The longest one poll of the decision may take. The decision is read again on the next poll. */
+export const CALL_TIMEOUT_MS = 5_000;
+
+/**
+ * The longest the create call may take. The daemon reads the chain (at most 5 s) and the agents list (at most 5 s, with
+ * a second chain read around it), so 15 s is its worst case; 30 s leaves room over that. A create call that gives up
+ * leaves a record the daemon closes at its expiry, so a valid prompt is never denied while the daemon is still working.
+ */
+export const CREATE_TIMEOUT_MS = 30_000;
 
 /** The arguments Claude sends to its permission prompt tool. */
 export type PromptInput = {
@@ -23,7 +33,11 @@ export type PromptInput = {
   tool_use_id: string;
 };
 
-/** Everything the tool reads from its process, injected so that the tests drive the same flow. */
+/**
+ * Everything the tool reads from its process, injected so that the tests drive the same flow. The origin is the Claude
+ * origin of this MCP process, read again for the request; a request whose call names another client carries no Claude
+ * origin. Without an origin, the body has no origin field, which is the older MCP format.
+ */
 export type PermissionDeps = {
   env: Record<string, string | undefined>;
   connection: DaemonConnection | undefined;
@@ -34,6 +48,13 @@ export type PermissionDeps = {
   sleep: (ms: number) => Promise<void>;
   timeoutMs: number;
   pollMs: number;
+  origin?: ClientOrigin;
+  clientName?: string;
+};
+
+const OTHER_CLIENT_ORIGIN: OriginWire = {
+  state: "unavailable",
+  reason: "other_client"
 };
 
 type Reply =
@@ -68,16 +89,33 @@ export async function permissionDecisionOf(
   if (runId === undefined || runId === "") return denyWith(DENY.notSupervised);
   if (connection === undefined) return denyWith(DENY.notSupervised);
   const created = createdOf(
-    await call(deps, connection, "POST", runPath(runId), {
-      pid: deps.pid,
-      ppid: deps.ppid,
-      toolName: input.tool_name,
-      input: input.input,
-      toolUseId: input.tool_use_id
-    })
+    await call(
+      deps,
+      connection,
+      "POST",
+      runPath(runId),
+      {
+        pid: deps.pid,
+        ppid: deps.ppid,
+        origin: await originOfRequest(deps),
+        toolName: input.tool_name,
+        input: input.input,
+        toolUseId: input.tool_use_id
+      },
+      CREATE_TIMEOUT_MS
+    )
   );
   if (created.kind === "refused") return created.decision;
   return awaitDecision(deps, connection, runId, created.requestId);
+}
+
+/** The origin of one request: the process origin read now, or the other-client origin, or none without an origin reader. */
+async function originOfRequest(
+  deps: PermissionDeps
+): Promise<OriginWire | undefined> {
+  if (deps.origin === undefined) return undefined;
+  if (isOtherClient(deps.clientName)) return OTHER_CLIENT_ORIGIN;
+  return deps.origin.use();
 }
 
 /** Polls the decision until it arrives or the time limit passes. The turn is never sent again. */
@@ -106,7 +144,8 @@ async function call(
   connection: DaemonConnection,
   method: "GET" | "POST",
   path: string,
-  body?: unknown
+  body?: unknown,
+  timeoutMs: number = CALL_TIMEOUT_MS
 ): Promise<Reply> {
   const init: RequestInit = {
     method,
@@ -114,7 +153,7 @@ async function call(
       authorization: `Bearer ${connection.token}`,
       "content-type": "application/json"
     },
-    signal: AbortSignal.timeout(CALL_TIMEOUT_MS)
+    signal: AbortSignal.timeout(timeoutMs)
   };
   if (body !== undefined) init.body = JSON.stringify(body);
   try {
@@ -194,7 +233,10 @@ export function permissionResultOf(decision: PermissionDecision): {
   return { content: [{ type: "text", text: decisionTextOf(decision) }] };
 }
 
-function liveDepsOf(options: McpOptions): PermissionDeps {
+function liveDepsOf(
+  options: McpOptions,
+  clientName: string | undefined
+): PermissionDeps {
   return {
     env: process.env,
     connection: daemonConnection(options),
@@ -204,17 +246,20 @@ function liveDepsOf(options: McpOptions): PermissionDeps {
     now: () => Date.now(),
     sleep: (ms) => new Promise((resolve) => setTimeout(resolve, ms)),
     timeoutMs: PERMISSION_TIMEOUT_MS,
-    pollMs: PERMISSION_POLL_MS
+    pollMs: PERMISSION_POLL_MS,
+    origin: options.origin ?? osClientOrigin(process.pid),
+    clientName
   };
 }
 
 /** Any failure the flow did not foresee is a deny, never an error the client would read as an invalid result. */
 async function decisionOf(
   input: PromptInput,
-  options: McpOptions
+  options: McpOptions,
+  clientName: string | undefined
 ): Promise<PermissionDecision> {
   try {
-    return await permissionDecisionOf(input, liveDepsOf(options));
+    return await permissionDecisionOf(input, liveDepsOf(options, clientName));
   } catch {
     return denyWith(DENY.daemonUnavailable);
   }
@@ -235,6 +280,9 @@ export function registerPermissionPromptTool(
         "Decides a permission prompt of a turn started by the mARC supervisor. Only that turn can use it; the human decides in the mARC panel.",
       inputSchema: PROMPT_SCHEMA
     },
-    async (input) => permissionResultOf(await decisionOf(input, options))
+    async (input, context) =>
+      permissionResultOf(
+        await decisionOf(input, options, clientNameOf(context.mcpReq._meta))
+      )
   );
 }

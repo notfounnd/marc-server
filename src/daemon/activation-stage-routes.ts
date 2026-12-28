@@ -1,6 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { isRecord } from "../core/activation-rules.js";
 import { clientFieldOf } from "../core/client-identity.js";
+import { originFieldOf } from "../core/client-origin-wire.js";
 import type { WorkspaceInfo } from "../core/types.js";
 import {
   agentAdvanceIn,
@@ -200,11 +201,14 @@ function observedIdentityOf(value: unknown): ObservedIdentity | undefined {
     return undefined;
   const client = clientFieldOf(value.client);
   if (client === "invalid") return undefined;
+  const origin = originFieldOf(value.origin);
+  if (origin === "invalid") return undefined;
   return {
     client,
     nativeSessionId: value.nativeSessionId,
     pid: Number(value.pid),
     ppid: Number(value.ppid),
-    hostId: value.hostId
+    hostId: value.hostId,
+    origin: origin === "absent" ? undefined : origin
   };
 }

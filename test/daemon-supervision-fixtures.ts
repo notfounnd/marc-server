@@ -4,6 +4,7 @@ import os from "node:os";
 import path from "node:path";
 import { loadDaemonConfig } from "../src/daemon/config.js";
 import { createDaemonServer, type DaemonServer } from "../src/daemon/server.js";
+import type { PresenceDependencies } from "../src/daemon/presence.js";
 import type { ProcessTablePort } from "../src/daemon/process-table-os.js";
 import type { SupervisionOptions } from "../src/daemon/supervision-runner.js";
 import type { SupervisionRecord } from "../src/core/activation-supervision-types.js";
@@ -41,6 +42,8 @@ export type Runs = { starts: SupervisionRecord[] };
 export type SupervisedExtra = {
   supervision?: Partial<SupervisionOptions>;
   processes?: ProcessTablePort;
+  /** The presence reads of the daemon. The chain is unavailable unless a test injects one. */
+  presence?: Partial<PresenceDependencies>;
 };
 
 export type Supervised = {
@@ -82,7 +85,12 @@ export async function startSupervised(
       hostId: "supervision-host",
       now: () => clock.ms,
       runAgents: async () => "[]",
-      readCodexProcesses: async () => ({ status: "available", resumes: [] })
+      readCodexProcesses: async () => ({ status: "available", resumes: [] }),
+      readClientChain: async () => ({
+        status: "unavailable",
+        reason: "chain_not_injected"
+      }),
+      ...extra.presence
     },
     registry: {
       newOwnerToken: () => "supervision-owner",

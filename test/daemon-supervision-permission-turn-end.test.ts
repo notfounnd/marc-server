@@ -3,6 +3,8 @@ import fs from "node:fs/promises";
 import { test } from "node:test";
 import { STOP_GRACE_MS } from "../src/core/activation-turn-timeout.js";
 import type { SupervisionRecord } from "../src/core/activation-supervision-types.js";
+import type { ChainLink } from "../src/core/client-ancestor.js";
+import type { ChainPort } from "../src/core/client-chain-os.js";
 import type { ProcessTableRead } from "../src/core/process-table.js";
 import {
   DENY,
@@ -63,6 +65,36 @@ function tableOfTurn(turnPid: () => number): ProcessTablePort {
       const read = await OS_PROCESS_TABLE.list();
       return WITH_MCP_BY_STATUS[read.status](read);
     }
+  };
+}
+
+/** The start instant the turn's Claude reports on its chain, the value its OS start is recorded from. */
+const TURN_START_MS = 1_700_000_000_000;
+
+/** The daemon's chain reads: the MCP process runs under the turn's Claude, and the turn is a Claude with a fixed start. */
+function chainOfTurn(turnPid: () => number): ChainPort {
+  return async (pid) => {
+    const turn = turnPid();
+    const turnLink: ChainLink = {
+      pid: turn,
+      ppid: 1,
+      start: { kind: "epoch", ms: TURN_START_MS },
+      kind: "claude"
+    };
+    const mcpLink: ChainLink = {
+      pid: MCP_PID,
+      ppid: turn,
+      start: { kind: "epoch", ms: TURN_START_MS + 1_000 },
+      kind: "other"
+    };
+    const LINKS_OF: Record<string, ChainLink[]> = {
+      [String(MCP_PID)]: [mcpLink, turnLink]
+    };
+    return {
+      status: "available",
+      end: "root",
+      links: LINKS_OF[String(pid)] ?? [{ ...turnLink, pid }]
+    };
   };
 }
 
@@ -178,7 +210,8 @@ for (const row of END_ROWS) {
     const thread = await turnThread(
       t,
       "production",
-      tableOfTurn(() => turnPid)
+      tableOfTurn(() => turnPid),
+      chainOfTurn(() => turnPid)
     );
     fakeClient(thread, row.scenario, "0.001");
     const messageId = await mention(thread);

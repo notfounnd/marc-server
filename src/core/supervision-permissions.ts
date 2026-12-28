@@ -3,6 +3,8 @@
  * the workspace's mARC MCP server, and the daemon answers from the human's decision in the panel.
  */
 
+import { originFieldOf, type OriginWire } from "./client-origin-wire.js";
+
 /** The name the workspace's client configuration gives the mARC MCP server. The launch and the tool read this one place. */
 export const MARC_MCP_SERVER_NAME = "mcp-marc";
 
@@ -69,10 +71,15 @@ export function approvalWindowMs(remainingMs: number): number {
   return Math.max(1, Math.min(PERMISSION_TIMEOUT_MS, remainingMs));
 }
 
-/** The body the MCP process sends to the daemon: its own pid and parent pid, and what the turn asks. */
+/**
+ * The body the MCP process sends to the daemon: its own pid and parent pid, what the turn asks, and the Claude origin of
+ * the MCP process as it read it. The daemon reads the chain itself; without an origin field (an older MCP process) its
+ * read alone decides.
+ */
 export type PermissionRequestBody = {
   pid: number;
   ppid: number;
+  origin?: OriginWire;
   toolName: string;
   input: unknown;
   toolUseId: string;
@@ -100,9 +107,12 @@ export function requestBodyOf(
     typeof body.toolUseId === "string" &&
     "input" in body;
   if (!valid) return undefined;
+  const origin = originFieldOf(body.origin);
+  if (origin === "invalid") return undefined;
   return {
     pid: body.pid as number,
     ppid: body.ppid as number,
+    origin: origin === "absent" ? undefined : origin,
     toolName: body.toolName as string,
     input: body.input,
     toolUseId: body.toolUseId as string

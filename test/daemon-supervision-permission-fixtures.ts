@@ -1,3 +1,4 @@
+import type { ChainReading } from "../src/core/client-ancestor.js";
 import type { ProcessTableRead } from "../src/core/process-table.js";
 import type { SessionBinding } from "../src/core/session-slots.js";
 import type {
@@ -17,6 +18,38 @@ export const TURN_PID = 4242;
 export const MCP_PID = 5000;
 /** The owner token the seeded binding and the target share. */
 export const OWNER_TOKEN = "owner-1";
+/** The OS start of the turn's process, as the chain reader text: epoch milliseconds in these fixtures. */
+export const TURN_OS_START = "500";
+
+/**
+ * The chain of the MCP process as the daemon reads it: the MCP process, then the turn's own Claude process, which is the
+ * nearest Claude. Its starts follow the Windows rule (the parent starts first), so the same chain holds on every platform.
+ */
+export const TURN_CHAIN: ChainReading = {
+  status: "available",
+  end: "root",
+  links: [
+    {
+      pid: MCP_PID,
+      ppid: TURN_PID,
+      start: { kind: "epoch", ms: 3_000 },
+      kind: "other"
+    },
+    {
+      pid: TURN_PID,
+      ppid: 1,
+      start: { kind: "epoch", ms: 500 },
+      kind: "claude"
+    }
+  ]
+};
+
+/** The presence the permission tests inject: the chain the daemon reads for the MCP pid. */
+export function turnPresence(chain: ChainReading = TURN_CHAIN): {
+  readClientChain: () => Promise<ChainReading>;
+} {
+  return { readClientChain: async () => chain };
+}
 
 /** A create body of a request the turn's direct child sends, for the tool that is the turn's own. */
 export const VALID_BODY = {
@@ -34,6 +67,7 @@ export function targetOf(thread: Thread): PermissionTarget {
     threadId: thread.threadId,
     pid: TURN_PID,
     startedAt: undefined,
+    osStartedAt: TURN_OS_START,
     slot: {
       workspaceId: thread.info.id,
       threadId: thread.threadId,

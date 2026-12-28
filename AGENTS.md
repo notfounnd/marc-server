@@ -75,7 +75,7 @@ Follow [`.marc/RULES.md` under Custom Rules](.marc/RULES.md#custom-rules) as the
 
 ## Validation
 
-The project requires Node.js 22 or newer and pnpm 10.10.0, as declared in [`package.json`](package.json). Follow [validation by impact](docs/development.md#validation-by-impact) and the canonical selection policy under `Custom Rules` in [`.marc/RULES.md`](.marc/RULES.md#custom-rules).
+The project requires Node.js 26 or newer (Node 24 or older must be upgraded) and pnpm 10.10.0, as declared in [`package.json`](package.json). Follow [validation by impact](docs/development.md#validation-by-impact) and the canonical selection policy under `Custom Rules` in [`.marc/RULES.md`](.marc/RULES.md#custom-rules).
 
 ```bash
 pnpm validate

@@ -282,6 +282,7 @@ function runOf(
     ownerToken: ownerTokenOf(binding, turn) ?? "",
     pid: turn?.pid ?? 0,
     startedAt,
+    osStartedAt: turn?.osStartedAt,
     sessionId: binding?.nativeSessionId ?? "",
     since: turn === undefined ? undefined : sinceOf(turn, startedAt),
     deadline

@@ -210,7 +210,8 @@ export type StartedWait = {
 /**
  * The real `marc wait` as a child process, reaching the temporary daemon through its flags. The
  * test's own `t.after` stops the process by the PID it spawned, so an assertion that fails before
- * the wait ends leaves no orphan behind.
+ * the wait ends leaves no orphan behind. Its environment clears the supervisor run marker, so the waiter is an
+ * interactive session even when the test runner is itself a supervised turn.
  */
 export function startWait(
   t: { after(fn: () => unknown): void },
@@ -241,7 +242,12 @@ export function startWait(
     ["--import", "tsx", "src/cli.ts", "wait", ...args],
     {
       cwd: process.cwd(),
-      env: { ...process.env, CLAUDE_CODE_SESSION_ID: "", MARC_TOKEN: TOKEN },
+      env: {
+        ...process.env,
+        CLAUDE_CODE_SESSION_ID: "",
+        MARC_SUPERVISOR_RUN_ID: "",
+        MARC_TOKEN: TOKEN
+      },
       stdio: ["ignore", "pipe", "pipe"],
       windowsHide: true
     }

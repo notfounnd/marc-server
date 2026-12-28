@@ -28,6 +28,8 @@ export type AdoptedRun = {
   pid: number;
   /** The process start instant in epoch milliseconds, when a source reported it. */
   startedAt: number | undefined;
+  /** The OS start of the turn's process, as recorded on the card right after the spawn, when it was recorded. */
+  osStartedAt?: string;
   /** The native session the binding names, which identifies the process when no start instant is known. */
   sessionId: string;
   /** The instant the presence grace of the process counts from, in epoch milliseconds, when it is known. */

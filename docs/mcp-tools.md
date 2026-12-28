@@ -221,6 +221,8 @@ The read tools return `isError: true` with `thread_not_found` when there is no m
 
 `permission_prompt` is the permission prompt tool of a supervised Claude Code turn: the turn names `mcp__mcp-marc__permission_prompt` in `--permission-prompt-tool`. No agent calls it. It is registered outside the bootstrap envelope, so its answer is the client's own contract: one text block whose JSON is `{"behavior":"allow"}` or `{"behavior":"deny","message":...}`, with no mARC envelope and no `structuredContent`.
 
+The server name is fixed at `mcp-marc`: supervised Claude Code turns name `mcp__mcp-marc__permission_prompt`, and Codex waits for that server under the same name ([ADR 0014](adrs/0014-policy-gated-mention-activation.md)).
+
 The tool finds its turn through the MCP process. The run identifier comes from the turn's environment (`MARC_SUPERVISOR_RUN_ID`), and the daemon checks that the caller is the turn's own child process. The tool sends the tool name and input to the activation panel and waits for the human's decision there. It never decides on its own. It denies with `timeout` after 10 minutes without an answer, with `denied by the user` when the human denies, and with `daemon_unavailable` when the daemon cannot be reached. A call outside a supervised turn is denied with `not a supervised turn`.
 
 ## Message and artifact tools
@@ -250,6 +252,10 @@ The daemon keeps a local view of which Claude Code session speaks for which prof
 
 The identity never contains a daemon or owner token. Invalid identity values are dropped from the lease.
 
+**The client of an MCP process.** The client is the nearest Claude Code process above the MCP process in the process tree. Processes between them, such as a shell, `npx`, a package manager, the nvm `node` shim or `cmd`, need no proof and are skipped. The climb ends at the first Claude Code process and reads at most eight parents. A process that cannot be read or classified before a Claude Code process makes the identity undecidable, and the climb never skips it. The session ID never makes a chain acceptable.
+
+Support of the process reader: Windows reads the process table once, through PowerShell, and is tested on a real machine. Linux reads `/proc` and is covered by tests on fake `/proc` data; it is tested in a container with the real Claude Code client and a simulated model API, for the global install, `npx` and direct `node`. macOS reads `ps` and has not been tested on a real Mac.
+
 **Adoption after `message_post`.** After a successful `message_post`, the MCP process sends `POST /api/sessions/observe` in the background. The payload has `workspaceId`, `threadId`, `agentId`, `observedAt` (taken when the tool ran), and the identity. The tool result never waits for this call and never changes because of it. Adoption is best effort: a lost observation is resent by the next `message_post`.
 
 **Adoption rules.** The daemon resolves the profile role from the workspace profile registry, not from the message `role` field:
@@ -260,6 +266,11 @@ The identity never contains a daemon or owner token. Invalid identity values are
 - another session while the owner is active records a conflict and keeps the owner;
 - the single process that carries the bound session takes the owner once the previous owner is proven gone (`resumed`): a new generation, the previous owner token is dropped, and no conflict is recorded. Two processes with the session, an unverified identity, or a live reservation never resume;
 - an observation older than the slot's last change is ignored.
+- the client is the nearest Claude Code process above the MCP process, as the MCP read it at startup (its pid and start). The identity is accepted only when `claude agents --json` lists that pid. On Windows the listed start must follow the OS start of that pid by at least 1 ms, and one read of the process tree must then still find that pid as the nearest Claude Code process. On Linux and macOS the nearest Claude Code process is read again around a fresh listing, and it must be the same process in both reads. The session ID of the listed entry is used, so `/clear` keeps the identity.
+- an inner Claude Code process that resumes the same session has its own pid and is its own instance: the session conflict rules decide, and the outer process stays bound;
+- an origin that is lost or unavailable is unverified and never falls back to the direct parent. A body without an origin field, sent by an MCP process started before the origin existed, keeps the direct-parent rule;
+- an MCP process whose `clientInfo` names a client other than `claude-code` has no Claude Code identity;
+- a permission request (`POST /api/supervision/runs/:runId/permissions`) passes only when the daemon's own read finds that the nearest Claude Code process above the MCP pid is the supervised turn's process, with the turn's pid and the OS start recorded right after its spawn. An inner Claude Code process that inherits the run id is refused. An origin the MCP sent must name that same process. Wrappers between the MCP process and the turn are accepted.
 
 **Authority and derived state.** `sessions.json` in the daemon data directory is the local authority for the link between a thread and profile and its native session. It is not a cache. Presence and slot state are derived from it and from live sources. The daemon is the only writer, through a serialized queue and an atomic rename. An unreadable or invalid file fails closed: every slot reads `unknown` with reason `registry_invalid`, writes are refused, and the file is never rewritten. A missing `sessions.json` beside its `sessions.meta.json` marker is a lost registry: the view reports status `invalid` with reason `registry_lost`, the slots read as above, and nothing is recreated until the human recovers it, as described in Sessions and ownership in the agent workflows guide.
 
@@ -294,7 +305,7 @@ When the user provides a specific mARC thread, message, artifact, or agent refer
 Before using these tools, confirm the MCP server was started for the repository you are acting on:
 
 ```text
-marc mcp --workspace /path/to/target-project
+marc mcp --workspace /path/to/target-project --daemon-url http://127.0.0.1:4187 --token <token-from-.marc-daemon/token>
 ```
 
 ```text

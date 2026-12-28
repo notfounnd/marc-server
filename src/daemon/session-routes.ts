@@ -1,5 +1,6 @@
 import type http from "node:http";
 import { clientFieldOf } from "../core/client-identity.js";
+import { originFieldOf } from "../core/client-origin-wire.js";
 import type { AgentsSource, SlotKey } from "../core/session-slots.js";
 import type { AgentProfileSummary, WorkspaceInfo } from "../core/types.js";
 import { listAgentProfiles } from "../core/workspace.js";
@@ -266,12 +267,15 @@ function parseIdentity(value: unknown): ObservedIdentity | undefined {
   if (!isInteger(value.pid) || !isInteger(value.ppid)) return undefined;
   const client = clientFieldOf(value.client);
   if (client === "invalid") return undefined;
+  const origin = originFieldOf(value.origin);
+  if (origin === "invalid") return undefined;
   return {
     client,
     nativeSessionId: value.nativeSessionId,
     pid: value.pid,
     ppid: value.ppid,
-    hostId: value.hostId
+    hostId: value.hostId,
+    origin: origin === "absent" ? undefined : origin
   };
 }
 

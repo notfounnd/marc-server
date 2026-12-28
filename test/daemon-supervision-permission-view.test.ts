@@ -10,7 +10,7 @@ import {
 } from "./daemon-supervision-fixtures.js";
 import {
   seedBinding,
-  TABLE_CHILD,
+  turnPresence,
   VALID_BODY,
   targetOf
 } from "./daemon-supervision-permission-fixtures.js";
@@ -28,7 +28,7 @@ test("supervision permissions view: the panel lists a running card's open reques
         permissionTarget: () => targetOf(thread)
       }
     },
-    processes: { list: async () => TABLE_CHILD }
+    presence: turnPresence()
   });
   const id = await awaitingCard(thread);
   const approved = await cardPost(thread, "approve", id);

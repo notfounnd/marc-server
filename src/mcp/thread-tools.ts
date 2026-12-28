@@ -14,7 +14,12 @@ import { fetchThreadActivity, observeSessionActivity } from "./daemon.js";
 import { gatedSchema, toolError, withBootstrap } from "./responses.js";
 import { postMessageWithActivation } from "./message-post-stamp.js";
 import { withResolvedThread } from "./resolved-thread.js";
-import type { CallIdentity } from "./call-identity.js";
+import {
+  fieldsOf,
+  originOfUse,
+  type CallIdentity,
+  type IdentityFields
+} from "./call-identity.js";
 import { McpToolCoordinator, registerMcpTool } from "./tool-registration.js";
 import type { McpOptions } from "./types.js";
 import type { CallToolResult, McpServer } from "@modelcontextprotocol/server";
@@ -110,7 +115,7 @@ export function registerThreadTools(
           },
           input.advanceTo === undefined
             ? undefined
-            : { to: input.advanceTo, identity: call }
+            : { to: input.advanceTo, identity: await advanceIdentityOf(call) }
         );
         return posted.message;
       });
@@ -238,6 +243,17 @@ export function registerThreadTools(
         threadId
       }))
   );
+}
+
+/**
+ * The identity an advance carries: the call's fields, with the origin read for this advance. The read happens here, on
+ * the advance only, so a plain post never waits for it.
+ */
+async function advanceIdentityOf(
+  call: CallIdentity | undefined
+): Promise<IdentityFields | undefined> {
+  if (call === undefined) return undefined;
+  return fieldsOf(call, await originOfUse(call));
 }
 
 /**

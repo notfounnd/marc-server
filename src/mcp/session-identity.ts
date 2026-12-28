@@ -14,6 +14,7 @@ import {
   type CallIdentity,
   type ProcessFacts
 } from "./call-identity.js";
+import { osClientOrigin, type ClientOrigin } from "./client-origin.js";
 
 /** One native session this process has identified, as the heartbeat reports it. */
 export type Association = {
@@ -32,12 +33,16 @@ export type SessionIdentityInput = {
   ppid: number;
   hostId: string;
   now?: () => string;
+  /** The origin of this process. Tests inject one with their own chain; by default it reads this machine's tree. */
+  origin?: ClientOrigin;
 };
 
 export type SessionIdentity = {
   readonly pid: number;
   readonly ppid: number;
   readonly hostId: string;
+  /** The Claude Code origin of this process, read again by each sensitive use. */
+  readonly origin: ClientOrigin;
   /**
    * Resolves the identity of one call and records its instant. Undefined when the call names no valid
    * identity, in which case nothing is recorded.
@@ -61,6 +66,7 @@ export function createSessionIdentity(
   };
   const associations = new Map<string, Association>();
   const listeners = new Set<() => void>();
+  const origin = input.origin ?? osClientOrigin(input.pid);
 
   /**
    * Drops a Codex association whose lease has lapsed. The daemon judges a lapsed lease and a missing one
@@ -95,10 +101,12 @@ export function createSessionIdentity(
     pid: facts.pid,
     ppid: facts.ppid,
     hostId: facts.hostId,
+    origin,
     callOf: (meta) => {
       const call = resolveCallIdentity({
         envSessionId,
         meta,
+        origin,
         ...facts
       });
       if (call === undefined) return undefined;
@@ -125,4 +133,9 @@ function readSessionId(env: NodeJS.ProcessEnv): string | undefined {
   const value = env.CLAUDE_CODE_SESSION_ID?.trim();
   if (!value) return undefined;
   return value;
+}
+
+/** True when the environment names a non-blank Claude Code session, so this MCP process may have a Claude client. */
+export function hasClaudeSession(env: NodeJS.ProcessEnv): boolean {
+  return readSessionId(env) !== undefined;
 }

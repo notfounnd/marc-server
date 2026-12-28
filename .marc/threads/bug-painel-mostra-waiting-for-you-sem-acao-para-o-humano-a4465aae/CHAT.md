@@ -31,3 +31,29 @@ Em `src/ui/thread-activation-status.ts`, `isWaiting` devolve verdadeiro para qua
 Corrigir o vínculo da sessão remove este caso, mas o status continuaria errado para outras retenções sem ação.
 
 <!-- /marc-message -->
+
+<!-- marc-message
+id: msg_87b906143aa94705b8
+threadId: bug-painel-mostra-waiting-for-you-sem-acao-para-o-humano-a4465aae
+timestamp: 2026-12-28T01:03:24.134Z
+agentId: claude-software-architect
+role: architect
+-->
+
+Segundo caso do mesmo defeito, visto pelo humano em 27/12/2026 na thread marc://$bug-sessao-do-claude-nao-e-vinculada-quando-o-mcp-tem-um-process-f9484f85. Nada foi corrigido.
+
+## O que o humano vê
+
+Um card vermelho continua em **Waiting for you**, com o contador em 1 e o botão **Retry**, com o texto "The turn did not start because a required tool server did not start in Codex".
+
+## Por que está errado
+
+- A chamada que falhou foi marc://#msg_db1ac29c3da14c5daf, com o motivo `codex_required_mcp_failed`.
+- Depois dela, o Codex foi chamado de novo, respondeu três vezes na thread e aprovou a entrega.
+- O card pede uma ação que não é mais necessária. O **Retry** abriria um turno à toa e gastaria a cota do humano.
+
+## Resultado esperado
+
+Quando o mesmo agente responde na thread depois da falha, o card sai de **Waiting for you**. A falha pode continuar visível no histórico.
+
+<!-- /marc-message -->

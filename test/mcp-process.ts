@@ -43,10 +43,12 @@ export class McpTestProcess implements Transport {
     this.sink = handler;
   }
 
+  /** `scriptArgs` are the script that runs the MCP child, for a test that gives the child a parent of its own. */
   constructor(
     entry: "source" | "dist",
     workspace: string,
-    environment: NodeJS.ProcessEnv = {}
+    environment: NodeJS.ProcessEnv = {},
+    scriptArgs: string[] = []
   ) {
     const env = { ...process.env };
     delete env.MARC_DAEMON_URL;
@@ -54,7 +56,7 @@ export class McpTestProcess implements Transport {
     Object.assign(env, environment);
     this.child = spawn(
       process.execPath,
-      [...COMMAND_ARGS[entry], "--workspace", workspace],
+      [...scriptArgs, ...COMMAND_ARGS[entry], "--workspace", workspace],
       {
         cwd: process.cwd(),
         env,

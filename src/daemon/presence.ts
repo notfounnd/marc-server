@@ -1,10 +1,19 @@
 import { execFile } from "node:child_process";
 import os from "node:os";
 import type { ClientName } from "../core/client-identity.js";
+import type { ChainReading, NearestClaude } from "../core/client-ancestor.js";
+import {
+  orderingOf,
+  type ChainPort,
+  OS_CLIENT_CHAIN
+} from "../core/client-chain-os.js";
+import { readNearestClaude } from "../core/client-nearest.js";
+import type { OriginWire } from "../core/client-origin-wire.js";
 import type {
   CodexProcessesRead,
   ProcessTableRead
 } from "../core/process-table.js";
+import { ANCESTOR_LEVELS } from "../core/process-table.js";
 import type {
   AgentsSource,
   ClientProcess,
@@ -13,6 +22,7 @@ import type {
 import { workspaceWriteLockActive } from "../core/write-coordination.js";
 import type { DaemonLease } from "../core/types.js";
 import { delegatedLockKeyOf } from "./listener-file.js";
+import { resolveClaudeIdentity, type ClaudeReads } from "./presence-claude.js";
 import { resolveCodexIdentity } from "./presence-codex.js";
 import {
   OS_PROCESS_TABLE,
@@ -35,6 +45,10 @@ export type PresenceDependencies = {
   readProcesses: () => Promise<ProcessTableRead>;
   /** Reads the Codex resume processes of this host, from their command lines in memory. Tests inject a fake. */
   readCodexProcesses: () => Promise<CodexProcessesRead>;
+  /** Reads the process chain of an MCP pid, for the nearest Claude above it. Tests inject a fake one. */
+  readClientChain: ChainPort;
+  /** The platform whose start ordering and kinds the chain is judged by. */
+  platform: NodeJS.Platform;
   lockActive: (
     marcPath: string,
     resource: string,
@@ -43,8 +57,9 @@ export type PresenceDependencies = {
 };
 
 /**
- * Identity sent by the MCP process. The ppid is the client process: the Claude Code process, or the Codex
- * host. Absent client is the legacy Claude Code format.
+ * Identity sent by the MCP process. The ppid is the client process: the Codex host, or the direct parent of a legacy
+ * Claude Code MCP. For Claude Code, `origin` is the nearest Claude above the MCP process as the MCP read it. Absent
+ * client is the legacy Claude Code format, and an absent origin is an MCP process from before the origin existed.
  */
 export type ObservedIdentity = {
   client?: ClientName;
@@ -52,6 +67,7 @@ export type ObservedIdentity = {
   pid: number;
   ppid: number;
   hostId: string;
+  origin?: OriginWire;
 };
 
 export type ResolvedIdentity = {
@@ -74,6 +90,10 @@ export type SessionPresence = {
    * would otherwise be free, so a busy or listening slot never pays for the command-line listing.
    */
   codexProcesses(): Promise<CodexProcessesRead>;
+  /** The process chain of an MCP pid, read at most once per call. A failed read is unavailable. */
+  clientChain(pid: number): Promise<ChainReading>;
+  /** The nearest Claude above an MCP pid, judged on its chain read. A failed read is undecidable. */
+  nearestClaude(pid: number): Promise<NearestClaude>;
   listening(
     marcPath: string,
     threadId: string,
@@ -111,6 +131,8 @@ export function createSessionPresence(
     runAgents: runClaudeAgents,
     readProcesses: () => OS_PROCESS_TABLE.list(),
     readCodexProcesses: () => readOsCodexProcesses(),
+    readClientChain: OS_CLIENT_CHAIN,
+    platform: process.platform,
     lockActive: (marcPath, resource, staleAfterMs) =>
       workspaceWriteLockActive(marcPath, resource, { staleAfterMs }),
     ...overrides
@@ -118,6 +140,19 @@ export function createSessionPresence(
   let cache: CachedAgents | undefined;
   let hosts: CachedHosts | undefined;
   let codex: CachedCodex | undefined;
+
+  function clientChain(pid: number): Promise<ChainReading> {
+    return readOr<ChainReading>(() => deps.readClientChain(pid), FAILED);
+  }
+
+  function nearestClaude(pid: number): Promise<NearestClaude> {
+    return readNearestClaude(
+      pid,
+      deps.readClientChain,
+      orderingOf(deps.platform),
+      ANCESTOR_LEVELS
+    );
+  }
 
   function agents(): Promise<AgentsSource> {
     const at = deps.now();
@@ -127,10 +162,22 @@ export function createSessionPresence(
     return pending;
   }
 
+  /** The listing read now, never the cached one: a Linux or macOS check needs a listing read after its chain read. */
+  function freshAgents(): Promise<AgentsSource> {
+    return readAgents(deps.runAgents);
+  }
+
+  const claudeReads: ClaudeReads = {
+    platform: deps.platform,
+    agents,
+    freshAgents,
+    nearest: nearestClaude
+  };
+
   function hostTable(): Promise<ProcessTableRead> {
     const at = deps.now();
     if (hosts && at - hosts.at < HOST_TABLE_CACHE_MS) return hosts.pending;
-    const pending = readHosts(deps.readProcesses);
+    const pending = readOr<ProcessTableRead>(deps.readProcesses, FAILED);
     hosts = { at, pending };
     return pending;
   }
@@ -138,7 +185,7 @@ export function createSessionPresence(
   function codexProcesses(): Promise<CodexProcessesRead> {
     const at = deps.now();
     if (codex && at - codex.at < HOST_TABLE_CACHE_MS) return codex.pending;
-    const pending = readCodex(deps.readCodexProcesses);
+    const pending = readOr<CodexProcessesRead>(deps.readCodexProcesses, FAILED);
     codex = { at, pending };
     return pending;
   }
@@ -148,8 +195,7 @@ export function createSessionPresence(
     ClientName,
     (identity: ObservedIdentity) => Promise<ResolvedIdentity>
   > = {
-    "claude-code": async (identity) =>
-      resolveIdentityFrom(await agents(), identity),
+    "claude-code": (identity) => resolveClaudeIdentity(claudeReads, identity),
     codex: async (identity) => resolveCodexIdentity(await hostTable(), identity)
   };
 
@@ -159,6 +205,8 @@ export function createSessionPresence(
     agents,
     hostTable,
     codexProcesses,
+    clientChain,
+    nearestClaude,
     listening: (marcPath, threadId, sessionId) =>
       deps.lockActive(
         marcPath,
@@ -178,24 +226,20 @@ export function createSessionPresence(
   };
 }
 
-async function readHosts(
-  read: () => Promise<ProcessTableRead>
-): Promise<ProcessTableRead> {
-  try {
-    return await read();
-  } catch {
-    return { status: "unavailable", reason: "command_failed" };
-  }
-}
+/**
+ * A failed read is unavailable with a fixed reason, so a missing reading is never judged as a fact: a free Codex slot
+ * is never judged free, and the nearest Claude is never judged on a missing chain.
+ */
+const FAILED = {
+  status: "unavailable" as const,
+  reason: "command_failed" as const
+};
 
-/** A failed listing is unavailable, so a free Codex slot is never judged free on a missing reading. */
-async function readCodex(
-  read: () => Promise<CodexProcessesRead>
-): Promise<CodexProcessesRead> {
+async function readOr<T>(read: () => Promise<T>, failed: T): Promise<T> {
   try {
     return await read();
   } catch {
-    return { status: "unavailable", reason: "command_failed" };
+    return failed;
   }
 }
 
@@ -244,33 +288,6 @@ export function parseAgentsOutput(output: string): AgentsSource {
   };
 }
 
-/**
- * The process at ppid is authoritative for the session ID and startedAt, so a
- * /clear inside Claude Code is seen. The environment ID is kept for diagnosis.
- */
-export function resolveIdentityFrom(
-  agents: AgentsSource,
-  identity: ObservedIdentity
-): ResolvedIdentity {
-  const base: ResolvedIdentity = {
-    client: "claude-code",
-    nativeSessionId: identity.nativeSessionId,
-    clientPid: identity.ppid,
-    hostId: identity.hostId
-  };
-  const listed = listedProcess(agents, identity.ppid);
-  if (!listed) return base;
-  return {
-    ...base,
-    nativeSessionId: listed.sessionId,
-    envSessionId:
-      listed.sessionId === identity.nativeSessionId
-        ? undefined
-        : identity.nativeSessionId,
-    clientStartedAt: listed.startedAt
-  };
-}
-
 export function mcpLeaseSources(
   leases: Iterable<DaemonLease>,
   workspaceId: string,
@@ -285,14 +302,6 @@ export function mcpLeaseSources(
       pid: lease.pid,
       hostId: lease.hostId
     }));
-}
-
-function listedProcess(
-  agents: AgentsSource,
-  pid: number
-): ClientProcess | undefined {
-  if (agents.status !== "available") return undefined;
-  return agents.processes.find((process) => process.pid === pid);
 }
 
 function isIdentifiedLease(

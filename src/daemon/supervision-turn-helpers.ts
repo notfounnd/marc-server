@@ -4,6 +4,8 @@ import type {
   SupervisionTurn
 } from "../core/activation-supervision-types.js";
 import type { SessionBinding } from "../core/session-slots.js";
+import type { ChainPort } from "../core/client-chain-os.js";
+import { claudeStartTextOf } from "../core/client-nearest.js";
 import type {
   ClientAdapter,
   HeadlessPromptInput,
@@ -32,6 +34,8 @@ export type ActiveRun = {
   deadline: number;
   timers: TimerHandle[];
   clientStartedAt: number | undefined;
+  /** The OS start of the turn's process, read right after the spawn; absent when that read did not name a Claude. */
+  osStartedAt?: string;
   timedOut: boolean;
   lostOwner: boolean;
   silent: boolean;
@@ -58,12 +62,51 @@ export async function runningOf(
 
 /** The start instant the agents source lists for a pid, in epoch milliseconds, or undefined when it lists none. */
 export async function listedStartOf(
-  presence: SessionServices["presence"],
+  presence: Pick<SessionServices["presence"], "agents">,
   pid: number
 ): Promise<number | undefined> {
   const agents = await presence.agents();
   if (agents.status !== "available") return undefined;
   return agents.processes.find((candidate) => candidate.pid === pid)?.startedAt;
+}
+
+/**
+ * The OS start of a turn's own process, read right after its spawn. The child handle must be open both before the read
+ * and after it: while the handle is open the pid is still this process and cannot have been reused, so a start read
+ * in between belongs to it. A child that has exited, before or during the read, has no start.
+ */
+export async function osStartOfTurn(
+  child: ChildHandle,
+  pid: number,
+  chain: ChainPort
+): Promise<string | undefined> {
+  if (hasExited(child)) return undefined;
+  const start = await claudeStartTextOf(pid, chain);
+  if (hasExited(child)) return undefined;
+  return start;
+}
+
+/**
+ * The listed start and the OS start of a turn's process, read at the same time. The turn is not running until both are
+ * known, and a permission request from it is refused until then, so neither read waits for the other.
+ */
+export async function readTurnStarts(
+  presence: Pick<SessionServices["presence"], "agents" | "clientChain">,
+  child: ChildHandle,
+  pid: number
+): Promise<{ listed: number | undefined; osStartedAt: string | undefined }> {
+  const [listed, osStartedAt] = await Promise.all([
+    listedStartOf(presence, pid),
+    osStartOfTurn(child, pid, presence.clientChain)
+  ]);
+  return { listed, osStartedAt };
+}
+
+/** The part of a child handle the start reads need: whether the child has exited. */
+export type ChildHandle = Pick<ChildProcess, "exitCode" | "signalCode">;
+
+function hasExited(child: ChildHandle): boolean {
+  return child.exitCode !== null || child.signalCode !== null;
 }
 
 /** The ISO text of an epoch-millisecond instant, or undefined when there is none. */
@@ -205,6 +248,7 @@ export function targetOfActive(
     threadId: active.scope.threadId,
     pid: active.pid,
     startedAt: active.clientStartedAt,
+    osStartedAt: active.osStartedAt,
     slot: active.plan.slot,
     generation: active.plan.generation,
     ownerToken: active.plan.ownerToken
@@ -222,6 +266,7 @@ export function targetOfAdopted(
     threadId: run.scope.threadId,
     pid: run.pid,
     startedAt: run.startedAt,
+    osStartedAt: run.osStartedAt,
     slot: run.slot,
     generation: run.generation,
     ownerToken: run.ownerToken

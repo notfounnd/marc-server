@@ -19,6 +19,7 @@ import { createDaemonServer, type DaemonServer } from "../src/daemon/server.js";
 import { createPermissionStore } from "../src/daemon/supervision-permission-store.js";
 import type { ThreadFile } from "../src/daemon/thread-store.js";
 import { LIVE_TABLE } from "./daemon-codex-copy-fixtures.js";
+import { CHAIN_NOT_INJECTED } from "./daemon-session-http-fixtures.js";
 import type { ProcessTablePort } from "../src/daemon/process-table-os.js";
 import { fakeLaunchOf } from "./codex-host-real-process.js";
 import { HOST, NOW, iso } from "./daemon-session-fixtures.js";
@@ -105,7 +106,8 @@ export async function startHosted(
       hostId: HOST,
       now: () => NOW,
       runAgents: async () => "[]",
-      readCodexProcesses: async () => ({ status: "available", resumes: [] })
+      readCodexProcesses: async () => ({ status: "available", resumes: [] }),
+      readClientChain: async () => CHAIN_NOT_INJECTED
     },
     registry: {
       now: () => iso(NOW),

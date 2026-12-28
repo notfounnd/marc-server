@@ -1,5 +1,11 @@
 import { execFile } from "node:child_process";
 import { readlink } from "node:fs/promises";
+import { PROCESS_TABLE_TIMEOUT_MS } from "../core/client-chain-os.js";
+import {
+  codexRowsOfProc,
+  NODE_PROC_PORT,
+  readLinuxProcessRows
+} from "../core/linux-proc.js";
 import {
   parseCodexProcessRows,
   parseExecutableRows,
@@ -10,9 +16,6 @@ import {
   type ProcessRow,
   type ProcessTableRead
 } from "../core/process-table.js";
-
-/** The longest the listing may take before it counts as unavailable. */
-export const PROCESS_TABLE_TIMEOUT_MS = 10_000;
 
 /** The source of the process table. Tests inject a fake one; production reads the operating system. */
 export type ProcessTablePort = {
@@ -34,12 +37,13 @@ type Reader = {
 };
 
 /**
- * The read-only listing of each platform family. The pid, the parent pid and the start instant are asked
- * for, and no command line is requested here. Nothing runs through a shell. The start instant is epoch
- * milliseconds, read in the same command as the table, so two readings of one reader compare. The one
- * command line reader is `readCodexProcesses`, which keeps the text in memory and returns only resume facts.
+ * The read-only listing of Windows and macOS. The pid, the parent pid and the start instant are asked for, and no
+ * command line is requested here. Nothing runs through a shell. The start instant is epoch milliseconds, read in the
+ * same command as the table, so two readings of one reader compare. Linux reads `/proc` instead (see `listOf`), since
+ * slim images have no `ps`. The one command line reader is `readCodexProcesses`, which keeps the text in memory and
+ * returns only resume facts.
  */
-const READERS: Record<"win32" | "posix", Reader> = {
+const READERS: Record<"win32" | "darwin", Reader> = {
   win32: {
     command: "powershell.exe",
     args: [
@@ -49,7 +53,7 @@ const READERS: Record<"win32" | "posix", Reader> = {
       "Get-CimInstance -ClassName Win32_Process -Property ProcessId,ParentProcessId,CreationDate | ForEach-Object { $line = [string]$_.ProcessId + ' ' + [string]$_.ParentProcessId; if ($_.CreationDate) { $line += ' ' + ([DateTimeOffset]$_.CreationDate).ToUnixTimeMilliseconds() }; $line }"
     ]
   },
-  posix: {
+  darwin: {
     command: "ps",
     args: ["-A", "-o", "pid=", "-o", "ppid=", "-o", "lstart="],
     normalize: startRowsOfPosix,
@@ -59,9 +63,15 @@ const READERS: Record<"win32" | "posix", Reader> = {
 
 /** The table of this machine: the port the daemon uses unless a test injects another. */
 export const OS_PROCESS_TABLE: ProcessTablePort = {
-  list: () => runReader(readerFor(process.platform)),
+  list: () => listOf(process.platform),
   listExecutables: () => executablesOf(process.platform)
 };
+
+/** The rows of one platform: `/proc` on Linux, the platform command elsewhere. */
+function listOf(platform: NodeJS.Platform): Promise<ProcessTableRead> {
+  if (platform === "linux") return readLinuxProcessRows(NODE_PROC_PORT);
+  return runReader(readerFor(platform));
+}
 
 /**
  * The table with executable paths. Windows reads them in the same listing, from the CIM class. Linux reads each
@@ -72,7 +82,7 @@ export async function executablesOf(
   platform: NodeJS.Platform
 ): Promise<ExecutableTableRead> {
   if (platform === "win32") return runWindowsExecutables();
-  const base = await runReader(readerFor(platform));
+  const base = await listOf(platform);
   if (base.status !== "available") return base;
   const rows = await withExecutablePaths(base.rows, platform);
   return { status: "available", rows };
@@ -203,7 +213,7 @@ function startRowOfPosixLine(line: string): string {
 
 function readerFor(platform: NodeJS.Platform): Reader {
   if (platform === "win32") return READERS.win32;
-  return READERS.posix;
+  return READERS.darwin;
 }
 
 function runReader(reader: Reader): Promise<ProcessTableRead> {
@@ -243,7 +253,7 @@ function normalizedOf(reader: Reader, stdout: string): string {
 const WINDOWS_CODEX_CANDIDATES =
   "Get-CimInstance -ClassName Win32_Process -Property ProcessId,Name,CreationDate,CommandLine | Where-Object { $_.Name -eq 'codex.exe' } | ForEach-Object { $t = [char]9; $start = ''; if ($_.CreationDate) { $start = ([DateTimeOffset]$_.CreationDate).ToUnixTimeMilliseconds() }; $readable = '0'; $encoded = ''; if ($null -ne $_.CommandLine) { $readable = '1'; $encoded = [Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes([string]$_.CommandLine)) }; [string]$_.ProcessId + $t + [string]$start + $t + [string]$_.Name + $t + $readable + $t + $encoded }";
 
-const CODEX_READERS: Record<"win32" | "posix", Reader> = {
+const CODEX_READERS: Record<"win32" | "darwin", Reader> = {
   win32: {
     command: "powershell.exe",
     args: [
@@ -253,7 +263,7 @@ const CODEX_READERS: Record<"win32" | "posix", Reader> = {
       WINDOWS_CODEX_CANDIDATES
     ]
   },
-  posix: {
+  darwin: {
     command: "ps",
     args: ["-A", "-o", "pid=", "-o", "lstart=", "-o", "args="],
     normalize: codexRowsOfPosix,
@@ -264,12 +274,23 @@ const CODEX_READERS: Record<"win32" | "posix", Reader> = {
 /**
  * The Codex candidates of this host, read in one command. Their command lines are matched in memory and are never
  * returned, stored or printed; only the resume facts of the native processes leave the reader. A failed listing is
- * unavailable, so a free slot is never judged free on a missing reading.
+ * unavailable, so a free slot is never judged free on a missing reading. Linux reads `/proc`, so it needs no `ps`.
  */
 export function readCodexProcesses(
   platform: NodeJS.Platform = process.platform
 ): Promise<CodexProcessesRead> {
-  const reader = codexReaderOf(platform);
+  if (platform === "linux") return readCodexFromProc();
+  return readCodexFromCommand(codexReaderOf(platform));
+}
+
+async function readCodexFromProc(): Promise<CodexProcessesRead> {
+  const text = await codexRowsOfProc(NODE_PROC_PORT);
+  if (text === undefined)
+    return { status: "unavailable", reason: "proc_unreadable" };
+  return parseCodexProcessRows(text);
+}
+
+function readCodexFromCommand(reader: Reader): Promise<CodexProcessesRead> {
   return new Promise((resolve) => {
     execFile(
       reader.command,
@@ -294,7 +315,7 @@ export function readCodexProcesses(
 
 function codexReaderOf(platform: NodeJS.Platform): Reader {
   if (platform === "win32") return CODEX_READERS.win32;
-  return CODEX_READERS.posix;
+  return CODEX_READERS.darwin;
 }
 
 /**

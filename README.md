@@ -44,10 +44,11 @@ Coding agents are good at acting on context, but context often lives in the wron
 
 ## Requirements
 
-- Node.js 22+
+- Node.js 26 or newer. Node 24 or older must be upgraded before mARC is installed or run.
 - pnpm
 - An MCP client that supports protocol revision `2026-07-28` ([client compatibility and migration](docs/mcp-migration-2026-07-28.md)); legacy initialization is rejected
 - On Windows, a Bash-compatible shell such as WSL, Git Bash, MSYS2, or Cygwin
+- Platforms: Windows is tested on a real machine. Linux is tested in a container with the real Claude Code client and a simulated model API, for the global install, `npx` and direct `node`. macOS is not tested on a real Mac: only its process reader is covered by tests.
 
 ## Quickstart
 
@@ -63,6 +64,8 @@ Start the local daemon in foreground for development:
 ```bash
 pnpm dev:daemon
 ```
+
+To install the `marc` command globally from this checkout, run `npm install -g .` in the repository root after `pnpm build`.
 
 When using the built CLI, start it detached for day-to-day use:
 
@@ -104,14 +107,18 @@ In mARC, `--workspace` means the target project that owns the `.marc/` folder. I
 > [!IMPORTANT]
 > Configure mARC locally in each target repository. Do not use a user/global MCP configuration with a fixed `--workspace`, or unrelated repositories will share the same `.marc/` project.
 
+The server name is fixed at `mcp-marc`: supervised Claude Code turns name `mcp__mcp-marc__permission_prompt`, and Codex waits for that server under the same name ([ADR 0014](docs/adrs/0014-policy-gated-mention-activation.md)). Use this name in every client.
+
 <details>
 <summary>Claude Code</summary>
 
-From the project you want to connect:
+From the project you want to connect, with the global `marc` command installed:
 
 ```bash
-claude mcp add marc --scope local -- node /path/to/marc/dist/cli.js mcp --workspace /path/to/project --daemon-url http://127.0.0.1:4187 --token <token-from-.marc-daemon/token>
+claude mcp add mcp-marc --scope local -- marc mcp --workspace /path/to/project --daemon-url http://127.0.0.1:4187 --token <token-from-.marc-daemon/token>
 ```
+
+For a checkout that is not installed globally, replace `marc` with `node /path/to/marc/dist/cli.js`.
 
 Use `--scope local`. Do not use Claude's user scope for mARC.
 
@@ -129,10 +136,12 @@ claude mcp list
 Codex can scope MCP servers to a trusted project with `.codex/config.toml`. For mARC, use the project-scoped file inside the target repository.
 
 ```toml
-[mcp_servers.marc]
-command = "node"
-args = ["/path/to/marc/dist/cli.js", "mcp", "--workspace", "/path/to/project", "--daemon-url", "http://127.0.0.1:4187", "--token", "<token-from-.marc-daemon/token>"]
+[mcp_servers.mcp-marc]
+command = "marc"
+args = ["mcp", "--workspace", "/path/to/project", "--daemon-url", "http://127.0.0.1:4187", "--token", "<token-from-.marc-daemon/token>"]
 ```
+
+For a checkout that is not installed globally, set `command = "node"` and put `/path/to/marc/dist/cli.js` first in `args`.
 
 Do not put this mARC server in `~/.codex/config.toml` unless the `--workspace` is intentionally tied to one repository and you understand that it will appear outside that repository.
 
@@ -152,18 +161,22 @@ Create `.vscode/mcp.json` in the target repository:
 ```json
 {
   "servers": {
-    "marc": {
+    "mcp-marc": {
       "type": "stdio",
-      "command": "node",
-      "args": ["/path/to/marc/dist/cli.js", "mcp", "--workspace", "/path/to/project", "--daemon-url", "http://127.0.0.1:4187", "--token", "<token-from-.marc-daemon/token>"]
+      "command": "marc",
+      "args": ["mcp", "--workspace", "/path/to/project", "--daemon-url", "http://127.0.0.1:4187", "--token", "<token-from-.marc-daemon/token>"]
     }
   }
 }
 ```
 
+For a checkout that is not installed globally, set `"command": "node"` and put `/path/to/marc/dist/cli.js` first in `args`.
+
 Restart the MCP server from VS Code, then ask Copilot Agent mode to register the project.
 
 </details>
+
+**Using `npx`.** The global `marc` command is the recommended form: on one Windows machine it starts in under one second. `npx` also works, but its first run downloads and installs the whole package before it starts. Measured on the same machine with the package served by a local npm registry, the first run took about 95 seconds and later runs about one second. A local `.tgz` file is different: npm installs it again at every start, which took 15 to 19 seconds. These times are not a guarantee. If the MCP client stops the process during that first install, npx's cache of the package is left incomplete and later starts fail. To use `npx`, run the same command once in a terminal and wait until it finishes, before you register the server. If it still fails, delete that package's folder inside the `_npx` folder of the npm cache (`npm config get cache` shows its location), then run it again.
 
 ## MCP protocol
 

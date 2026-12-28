@@ -6,7 +6,7 @@
  * caller must prove its target by observation.
  */
 
-import { posix, win32, type PlatformPath } from "node:path";
+import { posix, win32 } from "node:path";
 import {
   managedEnvOf,
   managerOf,
@@ -14,6 +14,12 @@ import {
   nativeTargetOf,
   type PackageManager
 } from "./codex-package-layout.js";
+
+/**
+ * The path operations of one platform. It is the type of the imported `posix` value, so it does not depend on a
+ * type name exported by the Node typings, and `win32` has the same shape.
+ */
+type PathOps = typeof posix;
 
 export type FileFacts = { isFile: boolean; size: number; mtimeMs: number };
 
@@ -93,7 +99,7 @@ type Job = {
 type Handler = (job: Job) => Promise<Resolution>;
 
 /** The path operations of a platform, so Windows and POSIX paths resolve the same way on any host. */
-export function pathOpsOf(platform: string): PlatformPath {
+export function pathOpsOf(platform: string): PathOps {
   if (platform === "win32") return win32;
   return posix;
 }
@@ -245,7 +251,7 @@ async function vendorOf(
   return ops.join(root, "vendor");
 }
 
-function ancestorsOf(dir: string, ops: PlatformPath): string[] {
+function ancestorsOf(dir: string, ops: PathOps): string[] {
   const chain = [dir];
   let current = dir;
   let parent = ops.dirname(dir);
@@ -258,10 +264,7 @@ function ancestorsOf(dir: string, ops: PlatformPath): string[] {
 }
 
 /** The package root of a `codex.js` file that the launcher itself is: `<root>/bin/codex.js`. */
-function packageRootOfCodexJs(
-  file: string,
-  ops: PlatformPath
-): string | undefined {
+function packageRootOfCodexJs(file: string, ops: PathOps): string | undefined {
   if (ops.basename(file) !== "codex.js") return undefined;
   const bin = ops.dirname(file);
   if (ops.basename(bin) !== "bin") return undefined;

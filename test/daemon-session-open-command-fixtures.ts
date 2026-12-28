@@ -7,6 +7,7 @@ import { createDaemonServer } from "../src/daemon/server.js";
 import { recallMemory } from "../src/core/workspace-memory.js";
 import { HOST, NOW, iso } from "./daemon-session-fixtures.js";
 import {
+  CHAIN_NOT_INJECTED,
   MARC_RUNTIME,
   TOKEN,
   type Started
@@ -28,7 +29,8 @@ export async function startDaemonWithAgents(
       hostId: HOST,
       now: () => NOW,
       runAgents: async () => agentsJson,
-      readCodexProcesses: async () => ({ status: "available", resumes: [] })
+      readCodexProcesses: async () => ({ status: "available", resumes: [] }),
+      readClientChain: async () => CHAIN_NOT_INJECTED
     },
     registry: {
       now: () => iso(NOW),

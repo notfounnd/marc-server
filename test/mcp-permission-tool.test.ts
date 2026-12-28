@@ -12,98 +12,23 @@ import {
 import {
   permissionDecisionOf,
   permissionResultOf,
-  type PermissionDeps,
-  type PromptInput
+  type PermissionDeps
 } from "../src/mcp/permission-tool.js";
 import type { DaemonConnection } from "../src/mcp/daemon.js";
-
-const RUN = "run-7";
-const DAEMON_URL = "http://127.0.0.1:1";
-const TOKEN = "permission-test-token";
-const CONNECTION: DaemonConnection = { daemonUrl: DAEMON_URL, token: TOKEN };
-const PROMPT: PromptInput = {
-  tool_name: "Write",
-  input: { file_path: "a.txt", content: "A" },
-  tool_use_id: "toolu_1"
-};
-const RUN_ENV = { MARC_SUPERVISOR_RUN_ID: RUN };
-const RUN_PATH = `/api/supervision/runs/${RUN}/permissions`;
-const CREATE_BODY = {
-  pid: 4001,
-  ppid: 4000,
-  toolName: "Write",
-  input: { file_path: "a.txt", content: "A" },
-  toolUseId: "toolu_1"
-};
-
-type Answer = { kind: "answer"; status: number; body: unknown };
-type Unreachable = { kind: "unreachable" };
-type Scripted = Answer | Unreachable;
-
-type Call = {
-  method: string;
-  path: string;
-  authorization: string | undefined;
-  body: unknown;
-};
-
-/** What each scripted reply does, by its kind. A table keeps the fake free of branches. */
-const RESPOND: Record<
-  Scripted["kind"],
-  (reply: Scripted) => Promise<Response>
-> = {
-  answer: async (reply) => {
-    const answer = reply as Answer;
-    return new Response(JSON.stringify(answer.body), {
-      status: answer.status,
-      headers: { "content-type": "application/json" }
-    });
-  },
-  unreachable: async () => {
-    throw new TypeError("fetch failed");
-  }
-};
-
-/** A fetch that answers the script in order, and records every call it receives. */
-function scriptedFetch(script: Scripted[], calls: Call[]): typeof fetch {
-  let next = 0;
-  return (async (input: string | URL | Request, init?: RequestInit) => {
-    const url = new URL(String(input));
-    const headers = new Headers(init?.headers);
-    calls.push({
-      method: init?.method ?? "GET",
-      path: url.pathname,
-      authorization: headers.get("authorization") ?? undefined,
-      body: PARSE_BY_BODY_TYPE[typeof init?.body](init?.body)
-    });
-    const reply = script[next];
-    next += 1;
-    return RESPOND[reply.kind](reply);
-  }) as unknown as typeof fetch;
-}
-
-const PARSE_BY_BODY_TYPE: Record<string, (value: unknown) => unknown> = {
-  string: (value) => JSON.parse(value as string),
-  undefined: () => undefined
-};
-
-/** A fake clock: sleeping advances it, so a deadline is reached without waiting. */
-function fakeClock() {
-  const clock = { ms: 0 };
-  return {
-    now: () => clock.ms,
-    sleep: async (ms: number) => {
-      clock.ms += ms;
-    }
-  };
-}
-
-const answer = (httpStatus: number, body: unknown): Answer => ({
-  kind: "answer",
-  status: httpStatus,
-  body
-});
-const UNREACHABLE: Unreachable = { kind: "unreachable" };
+import {
+  TOKEN,
+  CONNECTION,
+  PROMPT,
+  RUN_ENV,
+  RUN_PATH,
+  CREATE_BODY,
+  Call,
+  Scripted,
+  scriptedFetch,
+  fakeClock,
+  answer,
+  UNREACHABLE
+} from "./mcp-permission-fixtures.js";
 
 type Row = {
   name: string;
@@ -312,4 +237,37 @@ test("permission prompt: the tool is named after the workspace server, and the l
     "--permission-prompt-tool",
     "mcp__mcp-marc__permission_prompt"
   ]);
+});
+
+test("permission prompt: a client that names another client sends the other_client origin, and the origin is not read", async () => {
+  const calls: Call[] = [];
+  const clock = fakeClock();
+  let reads = 0;
+  await permissionDecisionOf(PROMPT, {
+    env: RUN_ENV,
+    connection: CONNECTION,
+    pid: 4001,
+    ppid: 4000,
+    fetch: scriptedFetch(
+      [answer(201, { requestId: "req-1" }), answer(200, { status: "allow" })],
+      calls
+    ),
+    now: clock.now,
+    sleep: clock.sleep,
+    timeoutMs: 600_000,
+    pollMs: 2_000,
+    clientName: "other-client",
+    origin: {
+      capture: () => undefined,
+      use: async () => {
+        reads += 1;
+        return { state: "lost" };
+      }
+    }
+  });
+  assert.equal(reads, 0);
+  assert.deepStrictEqual((calls[0].body as { origin?: unknown }).origin, {
+    state: "unavailable",
+    reason: "other_client"
+  });
 });

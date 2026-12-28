@@ -26,6 +26,8 @@ export type PermissionTarget = {
   threadId: string;
   pid: number;
   startedAt: number | undefined;
+  /** The OS start of the turn's process, as the chain reader text, when it was recorded right after the spawn. */
+  osStartedAt?: string;
   slot: SlotKey;
   generation: number;
   ownerToken: string;

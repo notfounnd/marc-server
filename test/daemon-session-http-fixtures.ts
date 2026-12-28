@@ -5,7 +5,9 @@ import os from "node:os";
 import path from "node:path";
 import { loadDaemonConfig } from "../src/daemon/config.js";
 import { createDaemonServer } from "../src/daemon/server.js";
+import type { ChainReading } from "../src/core/client-ancestor.js";
 import type { CodexResumeFact } from "../src/core/process-table.js";
+import type { PresenceDependencies } from "../src/daemon/presence.js";
 import {
   OS_PROCESS_TABLE,
   type ProcessTablePort
@@ -58,6 +60,12 @@ export type LiveProcess = {
 /** The clock the presence reads. A test advances it past the agents cache window to see a new listing. */
 export type PresenceClock = { now: number };
 
+/** The chain a daemon reads when a test does not inject one: unavailable, so no unlisted parent is ever proven. */
+export const CHAIN_NOT_INJECTED: ChainReading = {
+  status: "unavailable",
+  reason: "chain_not_injected"
+};
+
 /**
  * A daemon with an agents runner and a clock, fixed at NOW unless a test passes its own. By default it reports
  * no live process; a test passes the live client processes it wants the presence to resolve, and nothing else
@@ -69,7 +77,8 @@ export async function startDaemon(
   processes: ProcessTablePort = OS_PROCESS_TABLE,
   clock: PresenceClock = { now: NOW },
   codexHosts?: (dataDir: string) => CodexHostServices,
-  resumes: CodexResumeFact[] = []
+  resumes: CodexResumeFact[] = [],
+  presence: Partial<PresenceDependencies> = {}
 ): Promise<Started> {
   const dataDir = await fs.mkdtemp(
     path.join(os.tmpdir(), "marc-session-routes-")
@@ -82,7 +91,9 @@ export async function startDaemon(
       hostId: HOST,
       now: () => clock.now,
       runAgents: async () => JSON.stringify(live),
-      readCodexProcesses: async () => ({ status: "available", resumes })
+      readCodexProcesses: async () => ({ status: "available", resumes }),
+      readClientChain: async () => CHAIN_NOT_INJECTED,
+      ...presence
     },
     registry: {
       now: () => iso(NOW),

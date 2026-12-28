@@ -53,6 +53,11 @@ export type SupervisionTurn = {
   continuation: boolean;
   pid?: number;
   startedAt?: string;
+  /**
+   * The OS start of the turn's own Claude process, read with the same reader the permission check uses, right after the
+   * spawn. Absent on older turns and when that read failed; the permission check then has its own rule for each platform.
+   */
+  osStartedAt?: string;
   deadlineAt?: string;
   /** The instant the card went running. The presence grace of the process counts from it when no start is known. */
   runningAt?: string;

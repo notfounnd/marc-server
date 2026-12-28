@@ -6,7 +6,7 @@ import type {
   ActivityRecord,
   ThreadActivitySnapshot
 } from "../core/thread-activity-markdown.js";
-import type { CallIdentity } from "./call-identity.js";
+import { fieldsOf, originOfUse, type CallIdentity } from "./call-identity.js";
 import type { HeartbeatFields, SessionIdentity } from "./session-identity.js";
 import type { McpOptions } from "./types.js";
 
@@ -172,6 +172,7 @@ export async function observeSessionActivity(
 
   const observedAt = new Date().toISOString();
   const workspace = await getWorkspaceInfo(activity.workspaceRoot);
+  const origin = await originOfUse(call);
   await fetch(new URL("/api/sessions/observe", connection.daemonUrl), {
     method: "POST",
     headers: {
@@ -184,13 +185,7 @@ export async function observeSessionActivity(
       threadId: activity.threadId,
       agentId: activity.agentId,
       observedAt,
-      identity: {
-        client: call.client,
-        nativeSessionId: call.nativeSessionId,
-        pid: call.pid,
-        ppid: call.ppid,
-        hostId: call.hostId
-      }
+      identity: fieldsOf(call, origin)
     })
   });
 }

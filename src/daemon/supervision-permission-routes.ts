@@ -1,4 +1,7 @@
 import { timingSafeEqual } from "node:crypto";
+import { linkStartText, type NearestClaude } from "../core/client-ancestor.js";
+import { isOriginOf } from "../core/client-nearest.js";
+import type { OriginWire } from "../core/client-origin-wire.js";
 import { sameStart } from "../core/process-identity.js";
 import { slotKey } from "../core/session-slots.js";
 import {
@@ -11,7 +14,6 @@ import type {
   ActivationRoute,
   ActivationRouteContext
 } from "./activation-routes.js";
-import { processesOf } from "./process-table-os.js";
 import { json, readBody } from "./http.js";
 import { threadFor } from "./route-targets.js";
 import type {
@@ -43,39 +45,64 @@ const NOT_HELD: Refusal = { status: 404, error: "slot_not_held" };
 const NOT_REQUEST: Refusal = { status: 404, error: "request_not_found" };
 const ALREADY_DECIDED: Refusal = { status: 409, error: "already_decided" };
 
+/** The checks after the claim, in order: the turn's start instant, then the slot the run holds. */
+const TAIL_CHECKS: readonly Check[] = [checkTurnStartInstant, checkSlotHeld];
+
 /**
- * The claims a create request must pass, in order. The MCP process reports its pid and parent pid; the
- * daemon accepts only a child of the turn's process. A check the operating system cannot make (no table,
- * no agents source) passes, and the bearer token and the run id stay the checks it does make.
+ * The claim of a create request: the daemon reads the process chain of the MCP pid itself, and the nearest Claude above
+ * it must be the turn's process, with the OS start the turn recorded. An origin the MCP sent must be captured and name
+ * that same process; a lost or unavailable origin is refused. Without an origin field (an older MCP) the daemon's read
+ * alone decides. No parent is assumed, so a Claude inside the turn, which inherits its run id, is refused.
  */
-const CHECKS: readonly Check[] = [
-  checkParent,
-  checkProcessTable,
-  checkTurnStartInstant,
-  checkSlotHeld
-];
-
-/** The MCP process is a direct child of the turn: its parent pid is the turn's pid. */
-async function checkParent(
-  _context: ActivationRouteContext,
-  target: PermissionTarget,
-  body: PermissionRequestBody
-): Promise<Refusal | undefined> {
-  if (body.ppid === target.pid) return undefined;
-  return NOT_TURN_CHILD;
-}
-
-/** The OS table, when it can be read, must list the MCP process with the turn as its parent. */
-async function checkProcessTable(
+async function checkNearestClaude(
   context: ActivationRouteContext,
   target: PermissionTarget,
   body: PermissionRequestBody
 ): Promise<Refusal | undefined> {
-  const read = await processesOf(context.sessions.processes).list();
-  if (read.status !== "available") return undefined;
-  const row = read.rows.find((candidate) => candidate.pid === body.pid);
-  if (row?.ppid === target.pid) return undefined;
+  const nearest = await context.sessions.presence.nearestClaude(body.pid);
+  if (nearest.status !== "found" || nearest.pid !== target.pid) {
+    return NOT_TURN_CHILD;
+  }
+  if (!(await sameTurnStart(context, target, nearest))) return NOT_TURN_PROCESS;
+  if (originMatches(body.origin, nearest)) return undefined;
   return NOT_TURN_CHILD;
+}
+
+/**
+ * The turn's OS start is compared with the nearest Claude's OS start, exactly, with the same reader. A turn without the
+ * recorded start (an older run, or a read that failed at spawn) passes on Windows only, with the listed start at least
+ * 1 ms after the OS start; Linux and macOS refuse it.
+ */
+async function sameTurnStart(
+  context: ActivationRouteContext,
+  target: PermissionTarget,
+  nearest: Extract<NearestClaude, { status: "found" }>
+): Promise<boolean> {
+  if (target.osStartedAt !== undefined) {
+    return linkStartText(nearest.start) === target.osStartedAt;
+  }
+  if (nearest.start.kind !== "epoch") return false;
+  const listed = await turnStartOf(context, target);
+  return listed !== undefined && listed - nearest.start.ms >= 1;
+}
+
+/** An origin the MCP sent must be captured and be the process the daemon read. Without one, nothing more is asked. */
+function originMatches(
+  origin: OriginWire | undefined,
+  nearest: Extract<NearestClaude, { status: "found" }>
+): boolean {
+  if (origin === undefined) return true;
+  if (origin.state !== "captured") return false;
+  return isOriginOf(nearest, origin);
+}
+
+/** The start instant of the turn: the one the run recorded, else the one the agents source lists now. */
+async function turnStartOf(
+  context: ActivationRouteContext,
+  target: PermissionTarget
+): Promise<number | undefined> {
+  if (target.startedAt !== undefined) return target.startedAt;
+  return listedStartOf(context.sessions.presence, target.pid);
 }
 
 /** The turn's process keeps the start instant it had at launch, when the agents source still lists it. */
@@ -146,7 +173,9 @@ async function refusalOf(
   target: PermissionTarget,
   body: PermissionRequestBody
 ): Promise<Refusal | undefined> {
-  for (const check of CHECKS) {
+  const claim = await checkNearestClaude(context, target, body);
+  if (claim !== undefined) return claim;
+  for (const check of TAIL_CHECKS) {
     const refusal = await check(context, target, body);
     if (refusal !== undefined) return refusal;
   }

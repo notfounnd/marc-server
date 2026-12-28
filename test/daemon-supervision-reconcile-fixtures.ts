@@ -25,6 +25,7 @@ import {
 import { recallMemory } from "../src/core/workspace-memory.js";
 import { isoOf } from "../src/daemon/supervision-turn-helpers.js";
 import { SECOND } from "./daemon-supervision-fixtures.js";
+import { CHAIN_NOT_INJECTED } from "./daemon-session-http-fixtures.js";
 import {
   turnPorts,
   type Clock,
@@ -107,7 +108,8 @@ export async function startOn(
         AGENTS_BY_MODE[world.agentsMode]();
         return JSON.stringify(world.agents);
       },
-      readCodexProcesses: async () => ({ status: "available", resumes: [] })
+      readCodexProcesses: async () => ({ status: "available", resumes: [] }),
+      readClientChain: async () => CHAIN_NOT_INJECTED
     },
     processes: tableOf(world),
     registry: {

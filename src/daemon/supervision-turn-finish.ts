@@ -43,6 +43,8 @@ export async function runningIn(
 /** The process facts a running card records: its start instant when known, its deadline, and when it went running. */
 export type ProcessMark = {
   startedAt: string | undefined;
+  /** The OS start of the turn's process, read right after the spawn. Absent when that read did not name a Claude process. */
+  osStartedAt?: string;
   deadlineAt: string;
   runningAt: string;
   /** The client executable's version, recorded on the turn when the client has one. */
@@ -88,10 +90,18 @@ export function withProcess(
     deadlineAt: process.deadlineAt,
     runningAt: process.runningAt
   };
-  const withClient = withClientOf(base, process);
+  const withClient = withOsStartOf(withClientOf(base, process), process);
   const startedAt = process.startedAt;
   if (startedAt === undefined) return withClient;
   return { ...withClient, startedAt };
+}
+
+function withOsStartOf(
+  turn: SupervisionTurn,
+  process: ProcessMark
+): SupervisionTurn {
+  if (process.osStartedAt === undefined) return turn;
+  return { ...turn, osStartedAt: process.osStartedAt };
 }
 
 function withClientOf(

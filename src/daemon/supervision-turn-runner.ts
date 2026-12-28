@@ -30,7 +30,7 @@ import { deliverHosted } from "./supervision-hosted-deliver.js";
 import { dispatchTurn, type TurnKind } from "./supervision-turn-dispatch.js";
 import {
   isoOf,
-  listedStartOf,
+  readTurnStarts,
   promptOf,
   runningOf,
   runOutcomeOf,
@@ -199,9 +199,14 @@ export function createSupervisionTurnRunner(deps: TurnRunnerDeps): TurnRunner {
       const raw = await turn.finished;
       return settle(host, scope, record, plan, adapter, raw, undefined);
     }
-    const listed = await listedStartOf(host.sessions.presence, pid);
+    const { listed, osStartedAt } = await readTurnStarts(
+      host.sessions.presence,
+      turn.child,
+      pid
+    );
     const started = await runningOf(host, scope, record, pid, {
       startedAt: isoOf(listed),
+      osStartedAt,
       deadlineAt: new Date(deadline).toISOString(),
       runningAt: host.now()
     });
@@ -236,6 +241,7 @@ export function createSupervisionTurnRunner(deps: TurnRunnerDeps): TurnRunner {
       deadline,
       timers: [],
       clientStartedAt: listed,
+      osStartedAt,
       timedOut: false,
       lostOwner: false,
       silent: false,
