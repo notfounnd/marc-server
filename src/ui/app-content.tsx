@@ -58,6 +58,8 @@ export function AppContent({
         state: activation.state,
         replace: activation.replace,
         reload: activation.reload,
+        act: activation.act,
+        clearActionFailure: activation.clearActionFailure,
         messages: threadPayload?.messages ?? []
       }}
     >

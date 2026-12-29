@@ -7,6 +7,8 @@ export type ThreadActivationContextValue = {
   state: ThreadActivationState;
   replace: (view: ThreadActivationView) => void;
   reload: () => void;
+  act: (actionKey: string, call: () => Promise<unknown>) => Promise<void>;
+  clearActionFailure: () => void;
   messages: Message[];
 };
 
@@ -14,6 +16,8 @@ const EMPTY_VALUE: ThreadActivationContextValue = {
   state: { key: "", status: "loading" },
   replace: () => undefined,
   reload: () => undefined,
+  act: async () => undefined,
+  clearActionFailure: () => undefined,
   messages: []
 };
 

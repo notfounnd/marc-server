@@ -1,7 +1,7 @@
 {
   "schemaVersion": 7,
-  "builtAt": "2026-12-28T01:05:26.636Z",
-  "generation": "20261228010524081_9ea9e5f5",
+  "builtAt": "2026-12-29T15:33:24.247Z",
+  "generation": "20261229153321601_3a98689c",
   "embeddingProvider": {
     "id": "transformers-js-local-e5",
     "name": "Transformers.js local multilingual E5 retrieval",
@@ -262,6 +262,30 @@
       "sourcePath": ".marc/threads/bug-agente-repete-bootstrap-e-investigacao-redundante-em-fluxo-m-58458a82/SUMMARY.md"
     },
     {
+      "threadId": "bug-approve-reaparece-painel-falha-na-trava-do-indice-e-escuta-d-3b4c71a8",
+      "title": "Bug: Approve reaparece, painel falha na trava do índice e escuta do Claude fica retida",
+      "closedAt": "2026-12-29T15:29:53.482Z",
+      "summaryPath": "C:\\Projetos\\marc\\.marc\\threads\\bug-approve-reaparece-painel-falha-na-trava-do-indice-e-escuta-d-3b4c71a8\\SUMMARY.md",
+      "relativeSummaryPath": "threads/bug-approve-reaparece-painel-falha-na-trava-do-indice-e-escuta-d-3b4c71a8/SUMMARY.md",
+      "reference": "marc://$bug-approve-reaparece-painel-falha-na-trava-do-indice-e-escuta-d-3b4c71a8",
+      "sha256": "ae3a14c84f016eeff8f7d205da2fe268618e99ee46ade95115508fb9d3cd1af9",
+      "mtimeMs": 1798558193488.3054,
+      "recordIds": [
+        "bug-approve-reaparece-painel-falha-na-trava-do-indice-e-escuta-d-3b4c71a8:identity",
+        "bug-approve-reaparece-painel-falha-na-trava-do-indice-e-escuta-d-3b4c71a8:source:activity:passage:001",
+        "bug-approve-reaparece-painel-falha-na-trava-do-indice-e-escuta-d-3b4c71a8:source:activity:passage:002",
+        "bug-approve-reaparece-painel-falha-na-trava-do-indice-e-escuta-d-3b4c71a8:source:problemas-e-causas:passage:001",
+        "bug-approve-reaparece-painel-falha-na-trava-do-indice-e-escuta-d-3b4c71a8:source:o-que-mudou:passage:001",
+        "bug-approve-reaparece-painel-falha-na-trava-do-indice-e-escuta-d-3b4c71a8:source:evidencias:passage:001",
+        "bug-approve-reaparece-painel-falha-na-trava-do-indice-e-escuta-d-3b4c71a8:source:limites:passage:001",
+        "bug-approve-reaparece-painel-falha-na-trava-do-indice-e-escuta-d-3b4c71a8:source:pendencias-em-outras-threads:passage:001"
+      ],
+      "sourceType": "summary",
+      "layer": 0,
+      "authority": "decision",
+      "sourcePath": ".marc/threads/bug-approve-reaparece-painel-falha-na-trava-do-indice-e-escuta-d-3b4c71a8/SUMMARY.md"
+    },
+    {
       "threadId": "bug-comentario-pela-ui-adiciona-usuario-ao-rules-md-274b7c9a",
       "title": "Bug: comentario pela UI adiciona usuario ao RULES.md",
       "closedAt": "2026-05-12T01:04:47.871Z",
@@ -520,6 +544,28 @@
       "layer": 0,
       "authority": "decision",
       "sourcePath": ".marc/threads/indicador-de-versao-no-rodape-7b4859bc/SUMMARY.md"
+    },
+    {
+      "threadId": "investigacao-message-post-retorna-internal-error-generico-com-su-d240bea4",
+      "title": "Investigação - message_post retorna internal_error genérico com sufixo de ID de thread",
+      "closedAt": "2026-12-29T15:29:57.006Z",
+      "summaryPath": "C:\\Projetos\\marc\\.marc\\threads\\investigacao-message-post-retorna-internal-error-generico-com-su-d240bea4\\SUMMARY.md",
+      "relativeSummaryPath": "threads/investigacao-message-post-retorna-internal-error-generico-com-su-d240bea4/SUMMARY.md",
+      "reference": "marc://$investigacao-message-post-retorna-internal-error-generico-com-su-d240bea4",
+      "sha256": "7875a5e9f37273f5bcf3b2dc4e21c7a9f0611c91e944350bfd3986b7eb736189",
+      "mtimeMs": 1798558197012.552,
+      "recordIds": [
+        "investigacao-message-post-retorna-internal-error-generico-com-su-d240bea4:identity",
+        "investigacao-message-post-retorna-internal-error-generico-com-su-d240bea4:source:activity:passage:001",
+        "investigacao-message-post-retorna-internal-error-generico-com-su-d240bea4:source:o-que-a-investigacao-concluiu:passage:001",
+        "investigacao-message-post-retorna-internal-error-generico-com-su-d240bea4:source:o-que-foi-entregue:passage:001",
+        "investigacao-message-post-retorna-internal-error-generico-com-su-d240bea4:source:decisoes-preservadas:passage:001",
+        "investigacao-message-post-retorna-internal-error-generico-com-su-d240bea4:source:aceite:passage:001"
+      ],
+      "sourceType": "summary",
+      "layer": 0,
+      "authority": "decision",
+      "sourcePath": ".marc/threads/investigacao-message-post-retorna-internal-error-generico-com-su-d240bea4/SUMMARY.md"
     },
     {
       "threadId": "motor-de-busca-v2-e0-base-de-avaliacao-e-diagnostico-causal-bc45139b",
@@ -5786,6 +5832,60 @@
       "sourcePath": ".marc/threads/bug-agente-repete-bootstrap-e-investigacao-redundante-em-fluxo-m-58458a82/artifacts/plano-correcao-bootstrap-redundante.md"
     },
     {
+      "threadId": "bug-approve-reaparece-painel-falha-na-trava-do-indice-e-escuta-d-3b4c71a8",
+      "title": "Bug: Approve reaparece, painel falha na trava do índice e escuta do Claude fica retida / plano-motivo-dos-erros-trava-e-approve.md",
+      "closedAt": "2026-12-29T15:29:53.482Z",
+      "summaryPath": "C:\\Projetos\\marc\\.marc\\threads\\bug-approve-reaparece-painel-falha-na-trava-do-indice-e-escuta-d-3b4c71a8\\SUMMARY.md",
+      "relativeSummaryPath": "threads/bug-approve-reaparece-painel-falha-na-trava-do-indice-e-escuta-d-3b4c71a8/SUMMARY.md",
+      "reference": "marc://$bug-approve-reaparece-painel-falha-na-trava-do-indice-e-escuta-d-3b4c71a8",
+      "sha256": "3974c848ec66a491bdf3e4198bd0ce543eeae856bb3bff4c91e99d08b732e683",
+      "mtimeMs": 1798511960686.4429,
+      "recordIds": [
+        "bug-approve-reaparece-painel-falha-na-trava-do-indice-e-escuta-d-3b4c71a8:artifact:plano-motivo-dos-erros-trava-e-approve.md:source:contexto:passage:001",
+        "bug-approve-reaparece-painel-falha-na-trava-do-indice-e-escuta-d-3b4c71a8:artifact:plano-motivo-dos-erros-trava-e-approve.md:source:contexto:passage:002",
+        "bug-approve-reaparece-painel-falha-na-trava-do-indice-e-escuta-d-3b4c71a8:artifact:plano-motivo-dos-erros-trava-e-approve.md:source:desenho:passage:001",
+        "bug-approve-reaparece-painel-falha-na-trava-do-indice-e-escuta-d-3b4c71a8:artifact:plano-motivo-dos-erros-trava-e-approve.md:source:desenho:passage:002",
+        "bug-approve-reaparece-painel-falha-na-trava-do-indice-e-escuta-d-3b4c71a8:artifact:plano-motivo-dos-erros-trava-e-approve.md:source:desenho:passage:003",
+        "bug-approve-reaparece-painel-falha-na-trava-do-indice-e-escuta-d-3b4c71a8:artifact:plano-motivo-dos-erros-trava-e-approve.md:source:desenho:passage:004",
+        "bug-approve-reaparece-painel-falha-na-trava-do-indice-e-escuta-d-3b4c71a8:artifact:plano-motivo-dos-erros-trava-e-approve.md:source:desenho:passage:005",
+        "bug-approve-reaparece-painel-falha-na-trava-do-indice-e-escuta-d-3b4c71a8:artifact:plano-motivo-dos-erros-trava-e-approve.md:source:desenho:passage:006",
+        "bug-approve-reaparece-painel-falha-na-trava-do-indice-e-escuta-d-3b4c71a8:artifact:plano-motivo-dos-erros-trava-e-approve.md:source:arquivos:passage:001",
+        "bug-approve-reaparece-painel-falha-na-trava-do-indice-e-escuta-d-3b4c71a8:artifact:plano-motivo-dos-erros-trava-e-approve.md:source:execucao:passage:001",
+        "bug-approve-reaparece-painel-falha-na-trava-do-indice-e-escuta-d-3b4c71a8:artifact:plano-motivo-dos-erros-trava-e-approve.md:source:verificacao:passage:001",
+        "bug-approve-reaparece-painel-falha-na-trava-do-indice-e-escuta-d-3b4c71a8:artifact:plano-motivo-dos-erros-trava-e-approve.md:source:verificacao:passage:002",
+        "bug-approve-reaparece-painel-falha-na-trava-do-indice-e-escuta-d-3b4c71a8:artifact:plano-motivo-dos-erros-trava-e-approve.md:source:verificacao:passage:003",
+        "bug-approve-reaparece-painel-falha-na-trava-do-indice-e-escuta-d-3b4c71a8:artifact:plano-motivo-dos-erros-trava-e-approve.md:source:fora-do-escopo:passage:001"
+      ],
+      "sourceType": "artifact",
+      "layer": 1,
+      "authority": "artifact",
+      "sourcePath": ".marc/threads/bug-approve-reaparece-painel-falha-na-trava-do-indice-e-escuta-d-3b4c71a8/artifacts/plano-motivo-dos-erros-trava-e-approve.md"
+    },
+    {
+      "threadId": "bug-approve-reaparece-painel-falha-na-trava-do-indice-e-escuta-d-3b4c71a8",
+      "title": "Bug: Approve reaparece, painel falha na trava do índice e escuta do Claude fica retida / revisao-integrada-erros-trava-e-approve.md",
+      "closedAt": "2026-12-29T15:29:53.482Z",
+      "summaryPath": "C:\\Projetos\\marc\\.marc\\threads\\bug-approve-reaparece-painel-falha-na-trava-do-indice-e-escuta-d-3b4c71a8\\SUMMARY.md",
+      "relativeSummaryPath": "threads/bug-approve-reaparece-painel-falha-na-trava-do-indice-e-escuta-d-3b4c71a8/SUMMARY.md",
+      "reference": "marc://$bug-approve-reaparece-painel-falha-na-trava-do-indice-e-escuta-d-3b4c71a8",
+      "sha256": "6b408cd1dc4de91a641d08b69eec8fdd6fd492d95d5609cc1bf8d1e1b7a7e241",
+      "mtimeMs": 1798558171031.1694,
+      "recordIds": [
+        "bug-approve-reaparece-painel-falha-na-trava-do-indice-e-escuta-d-3b4c71a8:artifact:revisao-integrada-erros-trava-e-approve.md:source:escopo-e-fontes:passage:001",
+        "bug-approve-reaparece-painel-falha-na-trava-do-indice-e-escuta-d-3b4c71a8:artifact:revisao-integrada-erros-trava-e-approve.md:source:criterios-e-evidencia:passage:001",
+        "bug-approve-reaparece-painel-falha-na-trava-do-indice-e-escuta-d-3b4c71a8:artifact:revisao-integrada-erros-trava-e-approve.md:source:criterios-e-evidencia:passage:002",
+        "bug-approve-reaparece-painel-falha-na-trava-do-indice-e-escuta-d-3b4c71a8:artifact:revisao-integrada-erros-trava-e-approve.md:source:defeitos-reproduzidos-na-versao-anterior:passage:001",
+        "bug-approve-reaparece-painel-falha-na-trava-do-indice-e-escuta-d-3b4c71a8:artifact:revisao-integrada-erros-trava-e-approve.md:source:prova-na-bancada-isolada:passage:001",
+        "bug-approve-reaparece-painel-falha-na-trava-do-indice-e-escuta-d-3b4c71a8:artifact:revisao-integrada-erros-trava-e-approve.md:source:checagens-do-projeto:passage:001",
+        "bug-approve-reaparece-painel-falha-na-trava-do-indice-e-escuta-d-3b4c71a8:artifact:revisao-integrada-erros-trava-e-approve.md:source:achados-corrigidos-durante-a-revisao:passage:001",
+        "bug-approve-reaparece-painel-falha-na-trava-do-indice-e-escuta-d-3b4c71a8:artifact:revisao-integrada-erros-trava-e-approve.md:source:limites:passage:001"
+      ],
+      "sourceType": "artifact",
+      "layer": 1,
+      "authority": "artifact",
+      "sourcePath": ".marc/threads/bug-approve-reaparece-painel-falha-na-trava-do-indice-e-escuta-d-3b4c71a8/artifacts/revisao-integrada-erros-trava-e-approve.md"
+    },
+    {
       "threadId": "bug-comentario-pela-ui-adiciona-usuario-ao-rules-md-274b7c9a",
       "title": "Bug: comentario pela UI adiciona usuario ao RULES.md / evidencias-reproducao-rules-bootstrap.md",
       "closedAt": "2026-05-12T01:04:47.871Z",
@@ -7834,6 +7934,53 @@
       "layer": 1,
       "authority": "artifact",
       "sourcePath": ".marc/threads/indicador-de-versao-no-rodape-7b4859bc/artifacts/plano-indicador-versao.md"
+    },
+    {
+      "threadId": "investigacao-message-post-retorna-internal-error-generico-com-su-d240bea4",
+      "title": "Investigação - message_post retorna internal_error genérico com sufixo de ID de thread / complemento-guards-e-feedback-de-erros.md",
+      "closedAt": "2026-12-29T15:29:57.006Z",
+      "summaryPath": "C:\\Projetos\\marc\\.marc\\threads\\investigacao-message-post-retorna-internal-error-generico-com-su-d240bea4\\SUMMARY.md",
+      "relativeSummaryPath": "threads/investigacao-message-post-retorna-internal-error-generico-com-su-d240bea4/SUMMARY.md",
+      "reference": "marc://$investigacao-message-post-retorna-internal-error-generico-com-su-d240bea4",
+      "sha256": "b0b12d1ffe720c35779c83bc1ce3aba5f4a9140155440aa660b25e6d2b8b2f2f",
+      "mtimeMs": 1792273319078.0686,
+      "recordIds": [
+        "investigacao-message-post-retorna-internal-error-generico-com-su-d240bea4:artifact:complemento-guards-e-feedback-de-erros.md:source:objetivo:passage:001",
+        "investigacao-message-post-retorna-internal-error-generico-com-su-d240bea4:artifact:complemento-guards-e-feedback-de-erros.md:source:ocorrencia-confirmada:passage:001",
+        "investigacao-message-post-retorna-internal-error-generico-com-su-d240bea4:artifact:complemento-guards-e-feedback-de-erros.md:source:cadeia-causal-verificada:passage:001",
+        "investigacao-message-post-retorna-internal-error-generico-com-su-d240bea4:artifact:complemento-guards-e-feedback-de-erros.md:source:direcao-para-o-planejamento:passage:001",
+        "investigacao-message-post-retorna-internal-error-generico-com-su-d240bea4:artifact:complemento-guards-e-feedback-de-erros.md:source:criterios-de-aceite-propostos:passage:001",
+        "investigacao-message-post-retorna-internal-error-generico-com-su-d240bea4:artifact:complemento-guards-e-feedback-de-erros.md:source:decisoes-preservadas:passage:001",
+        "investigacao-message-post-retorna-internal-error-generico-com-su-d240bea4:artifact:complemento-guards-e-feedback-de-erros.md:source:proximo-passo:passage:001"
+      ],
+      "sourceType": "artifact",
+      "layer": 1,
+      "authority": "artifact",
+      "sourcePath": ".marc/threads/investigacao-message-post-retorna-internal-error-generico-com-su-d240bea4/artifacts/complemento-guards-e-feedback-de-erros.md"
+    },
+    {
+      "threadId": "investigacao-message-post-retorna-internal-error-generico-com-su-d240bea4",
+      "title": "Investigação - message_post retorna internal_error genérico com sufixo de ID de thread / registro-do-problema-internal-error.md",
+      "closedAt": "2026-12-29T15:29:57.006Z",
+      "summaryPath": "C:\\Projetos\\marc\\.marc\\threads\\investigacao-message-post-retorna-internal-error-generico-com-su-d240bea4\\SUMMARY.md",
+      "relativeSummaryPath": "threads/investigacao-message-post-retorna-internal-error-generico-com-su-d240bea4/SUMMARY.md",
+      "reference": "marc://$investigacao-message-post-retorna-internal-error-generico-com-su-d240bea4",
+      "sha256": "0556dbe7d0864d682062cad3111bf4273568b4c54af6dca1ff198ae19fe0d463",
+      "mtimeMs": 1792082676213.8894,
+      "recordIds": [
+        "investigacao-message-post-retorna-internal-error-generico-com-su-d240bea4:artifact:registro-do-problema-internal-error.md:source:resumo:passage:001",
+        "investigacao-message-post-retorna-internal-error-generico-com-su-d240bea4:artifact:registro-do-problema-internal-error.md:source:ocorrencia-1-sufixo-de-id-em-ferramenta-de-escrita:passage:001",
+        "investigacao-message-post-retorna-internal-error-generico-com-su-d240bea4:artifact:registro-do-problema-internal-error.md:source:ocorrencia-2-corpo-acima-do-limite:passage:001",
+        "investigacao-message-post-retorna-internal-error-generico-com-su-d240bea4:artifact:registro-do-problema-internal-error.md:source:evidencia-no-codigo-lida-via-context-mode:passage:001",
+        "investigacao-message-post-retorna-internal-error-generico-com-su-d240bea4:artifact:registro-do-problema-internal-error.md:source:hipotese:passage:001",
+        "investigacao-message-post-retorna-internal-error-generico-com-su-d240bea4:artifact:registro-do-problema-internal-error.md:source:perguntas-da-investigacao:passage:001",
+        "investigacao-message-post-retorna-internal-error-generico-com-su-d240bea4:artifact:registro-do-problema-internal-error.md:source:direcao-recomendada-para-a-correcao-a-confirmar-no-plano:passage:001",
+        "investigacao-message-post-retorna-internal-error-generico-com-su-d240bea4:artifact:registro-do-problema-internal-error.md:source:escopo-atual:passage:001"
+      ],
+      "sourceType": "artifact",
+      "layer": 1,
+      "authority": "artifact",
+      "sourcePath": ".marc/threads/investigacao-message-post-retorna-internal-error-generico-com-su-d240bea4/artifacts/registro-do-problema-internal-error.md"
     },
     {
       "threadId": "motor-de-busca-v2-e0-base-de-avaliacao-e-diagnostico-causal-bc45139b",
@@ -14205,6 +14352,44 @@
       "sourcePath": ".marc/threads/bug-agente-repete-bootstrap-e-investigacao-redundante-em-fluxo-m-58458a82/CHAT.md"
     },
     {
+      "threadId": "bug-approve-reaparece-painel-falha-na-trava-do-indice-e-escuta-d-3b4c71a8",
+      "title": "Bug: Approve reaparece, painel falha na trava do índice e escuta do Claude fica retida",
+      "closedAt": "2026-12-29T15:29:53.482Z",
+      "summaryPath": "C:\\Projetos\\marc\\.marc\\threads\\bug-approve-reaparece-painel-falha-na-trava-do-indice-e-escuta-d-3b4c71a8\\SUMMARY.md",
+      "relativeSummaryPath": "threads/bug-approve-reaparece-painel-falha-na-trava-do-indice-e-escuta-d-3b4c71a8/SUMMARY.md",
+      "reference": "marc://$bug-approve-reaparece-painel-falha-na-trava-do-indice-e-escuta-d-3b4c71a8",
+      "sha256": "0028ea6a5f8746eb04577f59debe8211dfe0bbac1e80e02f442ea96eeab6507b",
+      "mtimeMs": 1798518447607.9915,
+      "recordIds": [
+        "bug-approve-reaparece-painel-falha-na-trava-do-indice-e-escuta-d-3b4c71a8:chat:msg_f49408c24dd744bbb4:passage:001",
+        "bug-approve-reaparece-painel-falha-na-trava-do-indice-e-escuta-d-3b4c71a8:chat:msg_f49408c24dd744bbb4:passage:002",
+        "bug-approve-reaparece-painel-falha-na-trava-do-indice-e-escuta-d-3b4c71a8:chat:msg_1162d23c52c4484cb0:passage:001",
+        "bug-approve-reaparece-painel-falha-na-trava-do-indice-e-escuta-d-3b4c71a8:chat:msg_40a75c1c300c4c7b98:passage:001",
+        "bug-approve-reaparece-painel-falha-na-trava-do-indice-e-escuta-d-3b4c71a8:chat:msg_2b118b81b9c8491989:passage:001",
+        "bug-approve-reaparece-painel-falha-na-trava-do-indice-e-escuta-d-3b4c71a8:chat:msg_2b118b81b9c8491989:passage:002",
+        "bug-approve-reaparece-painel-falha-na-trava-do-indice-e-escuta-d-3b4c71a8:chat:msg_d2b00b737e6646dcb0:passage:001",
+        "bug-approve-reaparece-painel-falha-na-trava-do-indice-e-escuta-d-3b4c71a8:chat:msg_d2b00b737e6646dcb0:passage:002",
+        "bug-approve-reaparece-painel-falha-na-trava-do-indice-e-escuta-d-3b4c71a8:chat:msg_68a0930576ee4f4a83:passage:001",
+        "bug-approve-reaparece-painel-falha-na-trava-do-indice-e-escuta-d-3b4c71a8:chat:msg_68a0930576ee4f4a83:passage:002",
+        "bug-approve-reaparece-painel-falha-na-trava-do-indice-e-escuta-d-3b4c71a8:chat:msg_c6fccae1fa0a46ac80:passage:001",
+        "bug-approve-reaparece-painel-falha-na-trava-do-indice-e-escuta-d-3b4c71a8:chat:msg_f55c340713044601a2:passage:001",
+        "bug-approve-reaparece-painel-falha-na-trava-do-indice-e-escuta-d-3b4c71a8:chat:msg_e8b1ebe1e20147caa3:passage:001",
+        "bug-approve-reaparece-painel-falha-na-trava-do-indice-e-escuta-d-3b4c71a8:chat:msg_e2fc263281a2487f81:passage:001",
+        "bug-approve-reaparece-painel-falha-na-trava-do-indice-e-escuta-d-3b4c71a8:chat:msg_d7ea9c2237884139a9:passage:001",
+        "bug-approve-reaparece-painel-falha-na-trava-do-indice-e-escuta-d-3b4c71a8:chat:msg_89be96b39c5f495d85:passage:001",
+        "bug-approve-reaparece-painel-falha-na-trava-do-indice-e-escuta-d-3b4c71a8:chat:msg_51dd1cee2c424574bb:passage:001",
+        "bug-approve-reaparece-painel-falha-na-trava-do-indice-e-escuta-d-3b4c71a8:chat:msg_51dd1cee2c424574bb:passage:002",
+        "bug-approve-reaparece-painel-falha-na-trava-do-indice-e-escuta-d-3b4c71a8:chat:msg_78e56f14087a40bba2:passage:001",
+        "bug-approve-reaparece-painel-falha-na-trava-do-indice-e-escuta-d-3b4c71a8:chat:msg_78e56f14087a40bba2:passage:002",
+        "bug-approve-reaparece-painel-falha-na-trava-do-indice-e-escuta-d-3b4c71a8:chat:msg_bbd7008193f24d20b8:passage:001",
+        "bug-approve-reaparece-painel-falha-na-trava-do-indice-e-escuta-d-3b4c71a8:chat:msg_bbd7008193f24d20b8:passage:002"
+      ],
+      "sourceType": "chat",
+      "layer": 2,
+      "authority": "conversation",
+      "sourcePath": ".marc/threads/bug-approve-reaparece-painel-falha-na-trava-do-indice-e-escuta-d-3b4c71a8/CHAT.md"
+    },
+    {
       "threadId": "bug-comentario-pela-ui-adiciona-usuario-ao-rules-md-274b7c9a",
       "title": "Bug: comentario pela UI adiciona usuario ao RULES.md",
       "closedAt": "2026-05-12T01:04:47.871Z",
@@ -14584,6 +14769,27 @@
       "layer": 2,
       "authority": "conversation",
       "sourcePath": ".marc/threads/indicador-de-versao-no-rodape-7b4859bc/CHAT.md"
+    },
+    {
+      "threadId": "investigacao-message-post-retorna-internal-error-generico-com-su-d240bea4",
+      "title": "Investigação - message_post retorna internal_error genérico com sufixo de ID de thread",
+      "closedAt": "2026-12-29T15:29:57.006Z",
+      "summaryPath": "C:\\Projetos\\marc\\.marc\\threads\\investigacao-message-post-retorna-internal-error-generico-com-su-d240bea4\\SUMMARY.md",
+      "relativeSummaryPath": "threads/investigacao-message-post-retorna-internal-error-generico-com-su-d240bea4/SUMMARY.md",
+      "reference": "marc://$investigacao-message-post-retorna-internal-error-generico-com-su-d240bea4",
+      "sha256": "ec9f4a6525818607de111346d22cf45da55e2ba896893dfe1f9d80ce98aeec06",
+      "mtimeMs": 1798421149421.4546,
+      "recordIds": [
+        "investigacao-message-post-retorna-internal-error-generico-com-su-d240bea4:chat:msg_b18e4e2b749c4cceb1:passage:001",
+        "investigacao-message-post-retorna-internal-error-generico-com-su-d240bea4:chat:msg_a9b3c321503a4a7b8a:passage:001",
+        "investigacao-message-post-retorna-internal-error-generico-com-su-d240bea4:chat:msg_a9b3c321503a4a7b8a:passage:002",
+        "investigacao-message-post-retorna-internal-error-generico-com-su-d240bea4:chat:msg_d0c0d39704634d10a1:passage:001",
+        "investigacao-message-post-retorna-internal-error-generico-com-su-d240bea4:chat:msg_f0ae10bfab1341b1a9:passage:001"
+      ],
+      "sourceType": "chat",
+      "layer": 2,
+      "authority": "conversation",
+      "sourcePath": ".marc/threads/investigacao-message-post-retorna-internal-error-generico-com-su-d240bea4/CHAT.md"
     },
     {
       "threadId": "motor-de-busca-v2-e0-base-de-avaliacao-e-diagnostico-causal-bc45139b",

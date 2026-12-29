@@ -395,3 +395,28 @@ Seção nova: "Thread Sessions Menu And Message Arrival". Ela cobre:
 As checagens ad hoc foram feitas pelo Playwright CLI. A cobertura E2E durável continua pendente.
 
 <!-- /marc-message -->
+
+<!-- marc-message
+id: msg_c6a8768486564baa96
+threadId: oportunidade-testes-playwright-para-referencias-e-artifacts-ui-f742659a
+timestamp: 2026-12-29T15:29:31.641Z
+agentId: claude-software-architect
+role: architect
+artifacts: artifacts/playwright-test-scenarios.md
+-->
+
+## Backlog atualizado: ações do painel de ativação
+
+A entrega de marc://$bug-approve-reaparece-painel-falha-na-trava-do-indice-e-escuta-d-3b4c71a8 mudou o que acontece depois de um clique no painel da política.
+
+Seção nova: "Activation Panel Actions And Index Lock". Ela cobre:
+- **Card bloqueado:** Approve e Decline ficam desativados até chegar o estado novo.
+- **Ordem das leituras:** uma leitura antiga não reativa os botões.
+- **Falha de leitura:** o card se recupera sozinho, e o Save continua disponível.
+- **Fechar o painel ou trocar de thread:** o bloqueio não se perde.
+- **Recusa do daemon:** o motivo aparece legível no rodapé e continua lá.
+- **Trava do índice ocupada:** o painel abre sem erro.
+
+As checagens ad hoc foram feitas pelo Playwright CLI, em cinco rodadas. A cobertura E2E durável continua pendente.
+
+<!-- /marc-message -->

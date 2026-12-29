@@ -15,6 +15,12 @@ import {
   type WaitingItem,
   type WaitingKind
 } from "./thread-activation-waiting-model.js";
+import {
+  ActingNote,
+  cardKeyOf,
+  permissionKeyOf,
+  type ThreadPending
+} from "./thread-activation-acting.js";
 import type { ActivationTokenCount } from "./activation-supervision-view.js";
 import type { ActivationHostTarget } from "./activation-supervision-view.js";
 import type { ActivationSupervisionCard, Message, Translate } from "./types.js";
@@ -36,6 +42,7 @@ export type WaitingAct =
 export type RowContext = {
   messages: Message[];
   busy: boolean;
+  pending?: ThreadPending;
   goTo: (href: string) => void;
   onAct: (act: WaitingAct) => void;
   t: Translate;
@@ -76,7 +83,16 @@ function permissionRow(item: WaitingItem, context: RowContext) {
         onDecide={(decision) =>
           onAct({ kind: "permission", requestId: request.requestId, decision })
         }
-        extra={<GoTo card={card} goTo={goTo} t={t} />}
+        extra={
+          <>
+            <GoTo card={card} goTo={goTo} t={t} />
+            <ActingNote
+              pending={context.pending}
+              actionKey={permissionKeyOf(request.requestId)}
+              t={t}
+            />
+          </>
+        }
       />
     </>
   );
@@ -117,6 +133,11 @@ function startRow(item: WaitingItem, context: RowContext) {
           {t("Decline")}
         </Button>
         <GoTo card={card} goTo={goTo} t={t} />
+        <ActingNote
+          pending={context.pending}
+          actionKey={cardKeyOf(card)}
+          t={t}
+        />
       </div>
     </>
   );
@@ -174,6 +195,11 @@ function failureRow(item: WaitingItem, context: RowContext) {
           </Button>
         )}
         <GoTo card={card} goTo={goTo} t={t} />
+        <ActingNote
+          pending={context.pending}
+          actionKey={cardKeyOf(card)}
+          t={t}
+        />
       </div>
     </>
   );

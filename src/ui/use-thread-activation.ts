@@ -1,4 +1,10 @@
-import { useEffect, useState } from "react";
+import {
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useReducer,
+  useState
+} from "react";
 import type {
   ActivationStageId,
   ApiGet,
@@ -7,15 +13,34 @@ import type {
   WorkspaceActivationView
 } from "./types.js";
 import type { LeadBody } from "./thread-activation-people.js";
+import {
+  serverFailureOf,
+  type ServerFailure
+} from "./thread-activation-failures.js";
+import {
+  ThreadActivationStore,
+  isBlocked,
+  retryDelayMs,
+  type ActionPhase,
+  type ActivationEvent,
+  type ActivationModel,
+  type ActivationStatus
+} from "./thread-activation-sync.js";
 
-export type ActivationStatus = "loading" | "ready" | "error";
+export type { ActivationStatus };
 
-/** The state belongs to one workspace and thread key; a different key reads as loading. */
+/**
+ * The state belongs to one workspace and thread key. `actionKey` names the card whose action is in
+ * flight, and `phase` says how far it is; both are absent when nothing is blocked.
+ */
 export type ThreadActivationState = {
   key: string;
   status: ActivationStatus;
   view?: ThreadActivationView;
-  reason?: string;
+  failure?: ServerFailure;
+  actionFailure?: ServerFailure;
+  actionKey?: string;
+  phase?: ActionPhase;
 };
 
 export type WorkspaceActivationState = {
@@ -93,30 +118,105 @@ export function useThreadActivation({
   state: ThreadActivationState;
   replace: (view: ThreadActivationView) => void;
   reload: () => void;
+  clearActionFailure: () => void;
+  act: (actionKey: string, call: () => Promise<unknown>) => Promise<void>;
 } {
   const key = `${workspaceId}:${threadId}`;
   const path = threadActivationPath(workspaceId, threadId);
-  const [state, setState] = useState<ThreadActivationState>({
-    key: LOADING_KEY,
-    status: "loading"
-  });
+  const [store] = useState(() => new ThreadActivationStore());
+  const [, render] = useReducer((count: number) => count + 1, 0);
   const [revision, setRevision] = useState(0);
+  // The visible model is derived at render: a thread that is not the current visit shows no old view, so
+  // no commit carries one. The layout effect marks the visit before any read of it starts.
+  const model = store.visible(key);
+  const { phase, failures } = model;
+
+  const dispatch = useCallback(
+    (eventKey: string, event: ActivationEvent): ActivationModel => {
+      const next = store.dispatch(eventKey, event);
+      render();
+      return next;
+    },
+    [store]
+  );
+  const reload = useCallback(() => setRevision((count) => count + 1), []);
+
+  const clearActionFailure = useCallback(() => {
+    dispatch(key, { type: "actionFailureCleared" });
+  }, [dispatch, key]);
+
+  useLayoutEffect(() => {
+    store.open(key);
+    render();
+  }, [store, key]);
 
   useEffect(() => {
     if (!enabled) return;
-    let current = true;
-    void loadThreadActivation(api, key, path).then((next) => {
-      if (current) setState(next);
-    });
-    return () => {
-      current = false;
-    };
-  }, [api, key, path, syncMark, enabled, revision]);
+    const seq = store.nextSeq();
+    void api<ThreadActivationView>(path).then(
+      (view) => dispatch(key, { type: "viewLoaded", seq, view }),
+      (error: unknown) =>
+        dispatch(key, {
+          type: "readFailed",
+          seq,
+          failure: serverFailureOf(error)
+        })
+    );
+  }, [api, key, path, syncMark, enabled, revision, store, dispatch]);
+
+  useEffect(() => {
+    if (!enabled || phase !== "retrying") return;
+    const timer = setTimeout(reload, retryDelayMs(failures));
+    return () => clearTimeout(timer);
+  }, [enabled, phase, failures, key, reload]);
+
+  // A written view never clears a block. While one is blocked, a new read starts; it is numbered after the
+  // write, so it is the read that may clear the block.
+  const replace = useCallback(
+    (view: ThreadActivationView) => {
+      const next = dispatch(key, {
+        type: "viewWritten",
+        seq: store.nextSeq(),
+        view
+      });
+      if (isBlocked(next)) reload();
+    },
+    [dispatch, key, reload, store]
+  );
+
+  const act = useCallback(
+    async (actionKey: string, call: () => Promise<unknown>): Promise<void> => {
+      if (isBlocked(store.model(key))) return;
+      dispatch(key, { type: "actionStarted", actionKey });
+      try {
+        await call();
+        dispatch(key, { type: "actionAnswered", issued: store.issued() });
+      } catch (error) {
+        dispatch(key, {
+          type: "actionAnswered",
+          issued: store.issued(),
+          actionFailure: serverFailureOf(error)
+        });
+      }
+      reload();
+    },
+    [dispatch, key, reload, store]
+  );
 
   return {
-    state: visibleThreadState(state, key),
-    replace: (view) => setState({ key, status: "ready", view }),
-    reload: () => setRevision((count) => count + 1)
+    state: {
+      key,
+      status: model.status,
+      view: model.view,
+      failure: model.failure,
+      actionFailure: model.actionFailure,
+      actionKey: model.actionKey,
+      phase: model.phase
+    },
+    replace,
+    reload,
+    clearActionFailure,
+    act
   };
 }
 
@@ -155,19 +255,6 @@ export function useWorkspaceActivation({
   };
 }
 
-async function loadThreadActivation(
-  api: ApiGet,
-  key: string,
-  path: string
-): Promise<ThreadActivationState> {
-  try {
-    const view = await api<ThreadActivationView>(path);
-    return { key, status: "ready", view };
-  } catch (error) {
-    return { key, status: "error", reason: errorText(error) };
-  }
-}
-
 async function loadWorkspaceActivation(
   api: ApiGet,
   key: string,
@@ -179,14 +266,6 @@ async function loadWorkspaceActivation(
   } catch (error) {
     return { key, status: "error", reason: errorText(error) };
   }
-}
-
-function visibleThreadState(
-  state: ThreadActivationState,
-  key: string
-): ThreadActivationState {
-  if (state.key === key) return state;
-  return { key, status: "loading" };
 }
 
 function visibleWorkspaceState(

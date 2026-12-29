@@ -8,6 +8,8 @@ import {
   type DeadlineSource
 } from "./deadline-notice.js";
 import type { CallIdentity } from "./call-identity.js";
+import { OperationError } from "../core/operation-error.js";
+import { WriteLockTimeoutError } from "../core/write-coordination.js";
 import { text, toolError } from "./responses.js";
 
 /** Reads the identity of one call from its request `_meta`. */
@@ -92,10 +94,28 @@ export class McpToolCoordinator {
       return isToolResult(result)
         ? result
         : toolError("internal_error", "The tool returned an invalid result.");
-    } catch {
-      return toolError("internal_error", "Tool execution failed.");
+    } catch (error) {
+      return refusalOf(error);
     }
   }
+}
+
+/**
+ * An expected refusal answers its code and safe details. A lock that stayed busy answers its logical
+ * resource kind only. Any other error is an internal fault with no detail.
+ */
+function refusalOf(error: unknown) {
+  if (error instanceof OperationError) {
+    return toolError(error.code, error.message, error.details);
+  }
+  if (error instanceof WriteLockTimeoutError) {
+    return toolError(
+      "write_lock_timeout",
+      "A write lock stayed busy. Retrying is safe.",
+      { resource: error.resourceKind }
+    );
+  }
+  return toolError("internal_error", "Tool execution failed.");
 }
 
 export function registerMcpTool<Input, Output>(

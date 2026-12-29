@@ -13,6 +13,20 @@ export type WorkspaceWriteLockOptions = {
   timeoutMs?: number;
 };
 
+/**
+ * A lock that stayed busy past its deadline. The caller entered nothing under it, so a retry is safe.
+ * `resourceKind` is the logical kind of the resource ("thread", "agent", "thread-index"), never its ID.
+ */
+export class WriteLockTimeoutError extends Error {
+  readonly resourceKind: string;
+
+  constructor(readonly resource: string) {
+    super(`Timed out acquiring write lock for ${resource}.`);
+    this.name = "WriteLockTimeoutError";
+    this.resourceKind = resource.split(":")[0];
+  }
+}
+
 export type WorkspaceWriteLockAttempt<T> =
   | { acquired: false }
   | { acquired: true; value: T };
@@ -194,7 +208,7 @@ async function acquireWorkspaceWriteLock(
     await delay(retryDelayMs);
   }
 
-  throw new Error(`Timed out acquiring write lock for ${resource}.`);
+  throw new WriteLockTimeoutError(resource);
 }
 
 async function tryAcquireWorkspaceWriteLock(

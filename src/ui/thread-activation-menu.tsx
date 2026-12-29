@@ -5,6 +5,7 @@ import { HeaderMenu, closeThen } from "./header-menu.js";
 import { ActivationForm } from "./thread-activation-form.js";
 import { useThreadActivationContext } from "./thread-activation-context.js";
 import { waitingCountOf } from "./thread-activation-waiting-model.js";
+import { failureLinesOf } from "./thread-activation-failures.js";
 import type { ThreadActivationState } from "./use-thread-activation.js";
 import type {
   ApiWrite,
@@ -127,7 +128,11 @@ function ActivationBody({
     return (
       <div className="panel-status panel-status-error">
         <strong>{t("Activation policy unavailable")}</strong>
-        {state.reason ? <p>{state.reason}</p> : null}
+        {state.failure
+          ? failureLinesOf(state.failure, t).map((line, index) => (
+              <p key={index}>{line}</p>
+            ))
+          : null}
       </div>
     );
   }

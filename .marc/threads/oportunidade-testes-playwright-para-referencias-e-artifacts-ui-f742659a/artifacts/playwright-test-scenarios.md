@@ -312,6 +312,23 @@ Priority: high
 
 Coverage note: ad hoc Playwright CLI checks on temporary daemons exercised the layout, Copy commands and disabled states, pressed triggers, the go-to scroll and focus fix with before and after evidence, the arrival stripe (2 s at the time, now 3 s), reduced motion, and the Codex block. Durable browser tests remain pending.
 
+## Activation Panel Actions And Index Lock
+
+Source thread: marc://$bug-approve-reaparece-painel-falha-na-trava-do-indice-e-escuta-d-3b4c71a8
+Priority: high
+
+Use a temporary daemon and workspace with an enabled policy and one card waiting for approval. Hold or fail the activation read through request routing.
+
+- [ ] Activate Approve, then Decline on another card, while the next activation read is delayed. Verify the card shows `Sending…` and its buttons stay disabled until a read started after the daemon's answer arrives.
+- [ ] Release an older delayed read after a newer one. Verify the older state never replaces the newer one and the card buttons do not become active again.
+- [ ] Fail the read that follows the click. Verify the card shows `Refreshing the status…`, recovers without a reload when reads succeed again, and Save stays available meanwhile.
+- [ ] Close and reopen the panel while an action is in flight. Verify the card is still blocked.
+- [ ] Select another thread while an action is in flight and return. Verify the old card is not shown with active buttons.
+- [ ] Make the daemon refuse the action. Verify the footer shows a readable reason, never raw JSON, and keeps it after the panel is closed and reopened.
+- [ ] Hold the `thread-index` write lock and open the panel. Verify it opens without waiting for the lock timeout and shows no lock error.
+
+Coverage note: ad hoc Playwright CLI checks on a temporary daemon ran every scenario in five rounds without failures. The successful Approve used a simulated daemon answer, so no real turn started; Decline used the real daemon. Durable browser tests remain pending.
+
 ## Maintenance Notes
 
 - This backlog should grow as UI features are added.

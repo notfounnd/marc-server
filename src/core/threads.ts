@@ -1,9 +1,18 @@
 import fs from "node:fs/promises";
 import { newId, slugify, threadSlug } from "./ids.js";
-import { MESSAGE_STYLE_GUIDE, validateMessageBody } from "./guards.js";
+import {
+  MESSAGE_STYLE_GUIDE,
+  validateMessageBody,
+  type MessageRefusal
+} from "./guards.js";
+import {
+  OperationError,
+  type OperationErrorDetails
+} from "./operation-error.js";
 import { parseMessages, renderChatHeader, renderMessage } from "./markdown.js";
 import type { MessageStamp } from "./activation-reservation-records.js";
 import { safeJoin } from "./paths.js";
+import { assertFullThreadId } from "./thread-resolution.js";
 import { readThreadSummarySnapshotInWorkspace } from "./thread-summary.js";
 import {
   threadWriteResource,
@@ -12,6 +21,8 @@ import {
 } from "./write-coordination.js";
 import {
   JsonThreadIndexStore,
+  readChatInFolder,
+  readThreadInfoInFolder,
   ThreadIndexReconciler,
   threadIndexPath
 } from "./thread-index.js";
@@ -57,12 +68,35 @@ export function listThreadsInWorkspace(
   return reconciler.list(options);
 }
 
+/**
+ * The two effects of a message write, injectable at their boundary: the file append and the lock that
+ * brackets it. Production uses `fs.appendFile` and `withWorkspaceWriteLock`; a test replaces one of them.
+ */
+export type MessageWriteIo = {
+  appendFile: (file: string, data: string) => Promise<void>;
+  withLock: typeof withWorkspaceWriteLock;
+};
+
+/**
+ * The input refusals of a post, in the order the post checks them: the body, then the full thread ID.
+ * Both run before any stamp, advance or write, so a refused post changes nothing.
+ */
+export async function assertMessageWritable(
+  info: WorkspaceInfo,
+  threadId: string,
+  body: string
+): Promise<void> {
+  assertMessageBody(body);
+  await assertFullThreadId(info.rootPath, threadId);
+}
+
 export function appendMessageInWorkspace(
   info: WorkspaceInfo,
   threadId: string,
-  input: MessageInput
+  input: MessageInput,
+  io: Partial<MessageWriteIo> = {}
 ): Promise<ChatMessage> {
-  return appendWithStamp(info, threadId, input, undefined);
+  return appendWithStamp(info, threadId, input, undefined, io);
 }
 
 /**
@@ -73,9 +107,30 @@ export function appendStampedMessageInWorkspace(
   info: WorkspaceInfo,
   threadId: string,
   input: MessageInput,
-  stamp: MessageStamp
+  stamp: MessageStamp,
+  io: Partial<MessageWriteIo> = {}
 ): Promise<ChatMessage> {
-  return appendWithStamp(info, threadId, input, stamp);
+  return appendWithStamp(info, threadId, input, stamp, io);
+}
+
+/** A message body refused by its rule, with the rule and the observed value and limit. */
+function assertMessageBody(body: string): void {
+  const guard = validateMessageBody(body);
+  if (guard.ok) return;
+  throw new OperationError(
+    "message_rejected",
+    `${guard.reason} Message style: ${MESSAGE_STYLE_GUIDE.join(" ")}`,
+    refusalDetailsOf(guard)
+  );
+}
+
+function refusalDetailsOf(refusal: MessageRefusal): OperationErrorDetails {
+  return {
+    rule: refusal.rule,
+    ...(refusal.value === undefined ? {} : { value: refusal.value }),
+    ...(refusal.limit === undefined ? {} : { limit: refusal.limit }),
+    ...(refusal.threshold === undefined ? {} : { threshold: refusal.threshold })
+  };
 }
 
 /** The messages of a thread, read from CHAT.md. A missing file has no messages. */
@@ -96,6 +151,18 @@ async function readChatOrEmpty(chatPath: string): Promise<string> {
   }
 }
 
+/**
+ * Once the append has started, any failure (the append itself or the lock release after it) leaves
+ * CHAT.md possibly changed. The caller must read the thread before it posts again, so the error never
+ * claims the message was not written.
+ */
+function uncertainWriteError(): OperationError {
+  return new OperationError(
+    "message_write_uncertain",
+    "The message write is uncertain. Read the thread before posting again."
+  );
+}
+
 function stampFields(
   stamp: MessageStamp | undefined
 ): Pick<ChatMessage, "stage" | "cycle"> {
@@ -110,38 +177,50 @@ async function appendWithStamp(
   info: WorkspaceInfo,
   threadId: string,
   input: MessageInput,
-  stamp: MessageStamp | undefined
+  stamp: MessageStamp | undefined,
+  io: Partial<MessageWriteIo>
 ): Promise<ChatMessage> {
-  const guard = validateMessageBody(input.body);
-  if (!guard.ok) {
-    throw new Error(
-      `${guard.reason} Message style: ${MESSAGE_STYLE_GUIDE.join(" ")}`
-    );
-  }
+  const { appendFile = fs.appendFile, withLock = withWorkspaceWriteLock } = io;
+  await assertMessageWritable(info, threadId, input.body);
+  // Set just before the append: a failure from that point on is uncertain, one before it is not.
+  const progress = { started: false };
 
-  return withWorkspaceWriteLock(
-    info.marcPath,
-    threadWriteResource(threadId),
-    async () => {
-      const chatPath = safeJoin(info.marcPath, "threads", threadId, "CHAT.md");
-      if (!(await exists(chatPath))) {
-        throw new Error(`Thread not found: ${threadId}`);
+  try {
+    return await withLock(
+      info.marcPath,
+      threadWriteResource(threadId),
+      async () => {
+        const chatPath = safeJoin(
+          info.marcPath,
+          "threads",
+          threadId,
+          "CHAT.md"
+        );
+        if (!(await exists(chatPath))) {
+          throw new OperationError(
+            "thread_not_found",
+            "The thread was not found."
+          );
+        }
+
+        const message: ChatMessage = {
+          id: newId("msg"),
+          threadId,
+          timestamp: new Date().toISOString(),
+          agentId: slugify(input.agentId),
+          role: input.role,
+          body: input.body,
+          artifacts: input.artifacts ?? [],
+          ...stampFields(stamp)
+        };
+        progress.started = true;
+        await appendFile(chatPath, renderMessage(message));
+        return message;
       }
-
-      const message: ChatMessage = {
-        id: newId("msg"),
-        threadId,
-        timestamp: new Date().toISOString(),
-        agentId: slugify(input.agentId),
-        role: input.role,
-        body: input.body,
-        artifacts: input.artifacts ?? [],
-        ...stampFields(stamp)
-      };
-      await fs.appendFile(chatPath, renderMessage(message));
-      return message;
-    }
-  );
+    );
+  } catch (error) {
+    throw progress.started ? uncertainWriteError() : error;
+  }
 }
 
 export async function readThreadInWorkspace(
@@ -204,16 +283,14 @@ export async function readThreadInfoInWorkspace(
   info: WorkspaceInfo,
   threadId: string
 ): Promise<ThreadInfoResult> {
-  const chatPath = safeJoin(info.marcPath, "threads", threadId, "CHAT.md");
-  const markdown = await fs.readFile(chatPath, "utf8");
+  const thread = await readThreadInfoInFolder(info.rootPath, threadId);
+  if (!thread) {
+    throw new OperationError("thread_not_found", "The thread was not found.");
+  }
+  const markdown = await readChatInFolder(thread.path);
   const messages = parseMessages(markdown);
   const stats = threadMessageStats(messages);
   const summary = await readThreadSummarySnapshotInWorkspace(info, threadId);
-  const threads = await listThreadsInWorkspace(info, { status: "all" });
-  const thread = threads.find((item) => item.id === threadId);
-  if (!thread) {
-    throw new Error(`Thread not found: ${threadId}`);
-  }
 
   return {
     ...thread,

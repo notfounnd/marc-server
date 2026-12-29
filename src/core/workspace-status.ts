@@ -6,8 +6,8 @@ import {
   LocalRerankingProvider,
   readWorkspaceSettingsInWorkspace
 } from "./memory/index.js";
+import { BackgroundThreadIndexReconciler } from "./thread-index-background.js";
 import {
-  BackgroundThreadIndexReconciler,
   JsonThreadIndexStore,
   ThreadIndexReconciler,
   threadIndexPath

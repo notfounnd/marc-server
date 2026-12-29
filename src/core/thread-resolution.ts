@@ -1,5 +1,6 @@
 import fs from "node:fs/promises";
 import path from "node:path";
+import { OperationError } from "./operation-error.js";
 
 // Moved from src/mcp/thread-resolution.ts so memory_deep can resolve a thread in the core.
 // The MCP module re-exports these names, so existing imports keep working.
@@ -122,6 +123,57 @@ function invalidReference(): ThreadResolution {
         "Thread reference must be a thread ID, a suffix, or marc://$<id> for a thread."
     }
   };
+}
+
+/**
+ * The write rule for a thread ID: it must name one eligible thread folder with its exact case, and
+ * links are refused as the reads refuse them. A suffix reads a thread but never writes one, so a
+ * suffix is refused with its requirement. Path syntax is refused as an invalid ID.
+ */
+export async function assertFullThreadId(
+  workspaceRoot: string,
+  threadId: string
+): Promise<void> {
+  if (hasPathTraversal(threadId)) {
+    throw new OperationError("invalid_thread_id", "The thread ID is invalid.");
+  }
+  if (await exactThreadFolder(workspaceRoot, threadId)) return;
+  throw unwritableThreadError(threadId);
+}
+
+/**
+ * The folder of one exact, eligible thread, or undefined. Reads and writes share this rule: the name
+ * must match the ID with its case, the folder must be a real directory, and its CHAT.md a regular file.
+ * Path syntax and links never match. It takes no lock and writes nothing.
+ */
+export async function exactThreadFolder(
+  workspaceRoot: string,
+  threadId: string
+): Promise<string | undefined> {
+  if (hasPathTraversal(threadId)) return undefined;
+  const threads = await readThreadEntries(
+    workspaceRoot,
+    nodeThreadResolutionFileSystem
+  );
+  if (!threads) return undefined;
+  const eligible = await isExactEligibleThread(
+    threads,
+    threadId,
+    nodeThreadResolutionFileSystem
+  );
+  if (!eligible) return undefined;
+  return path.join(threads.threadsPath, threadId);
+}
+
+function unwritableThreadError(threadId: string): OperationError {
+  if (HEX_SUFFIX_PATTERN.test(threadId)) {
+    return new OperationError(
+      "thread_not_found",
+      "Writes need the full thread ID.",
+      { requirement: "full_thread_id" }
+    );
+  }
+  return new OperationError("thread_not_found", "The thread was not found.");
 }
 
 function hasPathTraversal(threadId: string): boolean {

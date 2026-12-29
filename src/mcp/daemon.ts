@@ -1,5 +1,6 @@
 import { randomUUID } from "node:crypto";
 import { IDENTIFIED_LEASE_TTL_MS } from "../core/client-identity.js";
+import { OperationError } from "../core/operation-error.js";
 import { getWorkspaceInfo } from "../core/workspace.js";
 import type { WorkspaceInfo } from "../core/types.js";
 import type {
@@ -154,7 +155,10 @@ export function daemonConnection(
 function requiredDaemonConnection(options: McpOptions): DaemonConnection {
   const connection = daemonConnection(options);
   if (connection) return connection;
-  throw new Error("Cannot unregister workspace without daemonUrl and token.");
+  throw new OperationError(
+    "daemon_not_configured",
+    "The daemon is not configured for this workspace."
+  );
 }
 
 /**

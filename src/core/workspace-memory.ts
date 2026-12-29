@@ -1,3 +1,4 @@
+import { OperationError } from "./operation-error.js";
 import {
   LocalEmbeddingProvider,
   LocalQueryInterpretationProvider,
@@ -71,9 +72,23 @@ export async function prepareMemory(workspaceRoot: string): Promise<{
     provider: new LocalEmbeddingProvider(info),
     reranker: new LocalRerankingProvider(info)
   });
-  if (!prepared.interpreter)
-    throw new Error("Memory query interpretation model was not prepared.");
-  return { ...prepared, interpreter: prepared.interpreter };
+  return {
+    ...prepared,
+    interpreter: preparedInterpreterOf(prepared)
+  };
+}
+
+/** The interpreter of a prepare result. A result without one is memory_not_prepared, with no path or model name. */
+export function preparedInterpreterOf<Interpreter>(prepared: {
+  interpreter?: Interpreter;
+}): Interpreter {
+  if (!prepared.interpreter) {
+    throw new OperationError(
+      "memory_not_prepared",
+      "Memory query interpretation model was not prepared."
+    );
+  }
+  return prepared.interpreter;
 }
 
 export async function purgeMemory(

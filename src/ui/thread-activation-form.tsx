@@ -26,10 +26,12 @@ import {
   ActivationWaitingSection,
   type WaitingAct
 } from "./thread-activation-waiting.js";
+import { cardKeyOf, permissionKeyOf } from "./thread-activation-acting.js";
 import {
   permissionRequest,
   supervisionPathOf
 } from "./thread-activation-waiting-model.js";
+import { useThreadActivationContext } from "./thread-activation-context.js";
 import {
   advanceStage,
   changeThreadLead,
@@ -51,6 +53,12 @@ import { approvalWarningOf } from "./thread-activation-status.js";
  * lead change answers without the view, so the panel reloads it after every lead attempt.
  */
 type CardAct = Extract<WaitingAct, { kind: "card" }>;
+
+/** The key of the card or request an act is about. The form blocks a card by this key. */
+function actKeyOf(act: WaitingAct): string {
+  if (act.kind === "card") return cardKeyOf(act.card);
+  return permissionKeyOf(act.requestId);
+}
 
 /** A card action names its card by the message and the recipient, which the daemon reads from CHAT.md. */
 function cardRequest(
@@ -92,10 +100,16 @@ export function ActivationForm({
   const [recovering, setRecovering] = React.useState(false);
   const [acting, setActing] = React.useState(false);
   const [replacing, setReplacing] = React.useState(false);
+  const {
+    state: threadState,
+    act: actOnThread,
+    clearActionFailure
+  } = useThreadActivationContext();
 
   async function submit(): Promise<void> {
     setSaving(true);
     setFailure(undefined);
+    clearActionFailure();
     try {
       const saved = await saveThreadPolicy(
         apiPut,
@@ -127,6 +141,7 @@ export function ActivationForm({
   ): Promise<void> {
     setActing(true);
     setFailure(undefined);
+    clearActionFailure();
     try {
       onSaved(await call());
     } catch (error) {
@@ -156,6 +171,7 @@ export function ActivationForm({
   async function makeLead(agentId: string): Promise<void> {
     setActing(true);
     setFailure(undefined);
+    clearActionFailure();
     try {
       await changeThreadLead(
         apiPut,
@@ -174,6 +190,7 @@ export function ActivationForm({
   async function recover(): Promise<void> {
     setRecovering(true);
     setFailure(undefined);
+    clearActionFailure();
     try {
       await recoverWorkspace(apiPost, workspaceId);
       onReload();
@@ -188,24 +205,22 @@ export function ActivationForm({
    * One call of the waiting section. Every call reloads the view afterwards, so a row that the daemon
    * refused or that another action already settled shows the state that stands.
    */
-  async function supervise(act: WaitingAct): Promise<void> {
+  async function supervise(action: WaitingAct): Promise<void> {
     const request =
-      act.kind === "card"
-        ? cardRequest(act, workspaceId, threadId)
-        : permissionRequest(act, workspaceId, threadId);
-    setActing(true);
+      action.kind === "card"
+        ? cardRequest(action, workspaceId, threadId)
+        : permissionRequest(action, workspaceId, threadId);
     setFailure(undefined);
-    try {
-      await apiPost(request.path, request.body);
-    } catch (error) {
-      setFailure(serverFailureOf(error));
-    } finally {
-      setActing(false);
-      onReload();
-    }
+    await actOnThread(actKeyOf(action), () =>
+      apiPost(request.path, request.body)
+    );
   }
 
-  const failureLines = failure ? failureLinesOf(failure, t) : [];
+  const shownFailure = failure ?? threadState.actionFailure;
+  const failureLines = shownFailure ? failureLinesOf(shownFailure, t) : [];
+  // `blocked` belongs to the waiting section only. Save, stage and lead keep their local busy state, so a
+  // refresh that keeps failing cannot turn the policy off.
+  const blocked = threadState.phase !== undefined;
   const busy = saving || acting || recovering;
   const approvals = view.approvedAgents ?? [];
 
@@ -241,7 +256,12 @@ export function ActivationForm({
         <ActivationWaitingSection
           view={view}
           messages={messages}
-          busy={busy}
+          busy={busy || blocked}
+          pending={{
+            actionKey: threadState.actionKey,
+            phase: threadState.phase,
+            failure: threadState.failure
+          }}
           goTo={goTo}
           onAct={(act) => void supervise(act)}
           t={t}

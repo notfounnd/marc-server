@@ -1,4 +1,5 @@
 import { randomUUID } from "node:crypto";
+import { OperationError } from "../operation-error.js";
 import type { WorkspaceInfo } from "../types.js";
 import {
   LanceDbMemoryVectorStore,
@@ -59,10 +60,14 @@ export async function reconcileMemory(
     manifest.schemaVersion !== MEMORY_SCHEMA_VERSION ||
     manifest.retrievalContract !== MEMORY_RETRIEVAL_CONTRACT
   )
-    throw new Error("Memory schema changed. Run a full rebuild.");
+    throw new OperationError(
+      "memory_rebuild_required",
+      "Memory schema changed. Run a full rebuild."
+    );
 
   if (!memoryProvidersMatch(manifest, options.provider))
-    throw new Error(
+    throw new OperationError(
+      "memory_rebuild_required",
       "Embedding provider is incompatible with the memory manifest. Run a full rebuild."
     );
 

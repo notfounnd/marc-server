@@ -155,10 +155,10 @@ test("busy purge does not read the manifest or remove unused resources", async (
     info.marcPath,
     MEMORY_OPERATION_RESOURCE,
     async () => {
-      await assert.rejects(
-        purgeMemoryInWorkspace(info, { store }),
-        /Another memory operation is already running\./
-      );
+      await assert.rejects(purgeMemoryInWorkspace(info, { store }), {
+        code: "memory_busy",
+        message: "Another memory operation is already running."
+      });
       assert.equal(manifestReads, 0);
       assert.equal(store.purgeCalls, 0);
       assert.deepEqual(

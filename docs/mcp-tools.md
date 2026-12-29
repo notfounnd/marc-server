@@ -6,9 +6,27 @@ mARC exposes grouped MCP tool names in `{prefix}_{action}` format. Legacy aliase
 
 The MCP command runs over stdio and serves only protocol revision `2026-07-28` through the official `@modelcontextprotocol/server` SDK. It rejects legacy initialization. Discovery requests use an `_meta` envelope with `io.modelcontextprotocol/protocolVersion` and `io.modelcontextprotocol/clientCapabilities`; `clientInfo` is optional. Clients may call `tools/list` without discovering first.
 
-The server reports `name: "marc"` and the version from the package manifest. Discovery and tool-list results declare `resultType: "complete"`, `cacheScope: "private"`, and `ttlMs: 0`. All 26 tools are registered independently of bootstrap state. Bootstrap-gated calls return a JSON text result with `isError: true` and `error.code: "bootstrap_required"` until the caller confirms the current workspace bootstrap.
+The server reports `name: "marc"` and the version from the package manifest. Discovery and tool-list results declare `resultType: "complete"`, `cacheScope: "private"`, and `ttlMs: 0`. All 28 tools are registered independently of bootstrap state. Bootstrap-gated calls return a JSON text result with `isError: true` and `error.code: "bootstrap_required"` until the caller confirms the current workspace bootstrap.
 
-Unknown JSON-RPC methods or tool names use protocol errors. Tool input validation and domain failures return tool results with `isError: true` and sanitized error text. The process-wide limiter accepts up to 60 tool calls in each fixed one-second window; excess calls are rejected immediately and are not queued. See [the migration note](mcp-migration-2026-07-28.md) for wire examples and shutdown behavior.
+Unknown JSON-RPC methods or tool names use protocol errors. Tool input validation and domain failures return tool results with `isError: true`. An expected refusal returns `error.code`, a fixed `error.message`, and, for some codes, `error.details` with safe fields only: a rule name, a count, a limit, a stage, or a logical resource kind. It never carries a file path, a lock path, a message body, a token, or raw exception text. Any other failure returns `internal_error` with `Tool execution failed.`. The codes are:
+
+| Code | When | Details |
+|---|---|---|
+| `message_rejected` | A message body is empty or over a limit. | `rule`, `value`, `limit`, and `threshold` for long lines |
+| `thread_not_found` | The thread does not exist, or a write used a suffix. | `requirement: "full_thread_id"` for a suffix |
+| `invalid_thread_id` | A thread ID contains path separators or traversal segments. | none |
+| `artifact_name_invalid` | An artifact file name is not plain. | none |
+| `agent_not_found` | `agent_read_profile` names a profile that does not exist. | none |
+| `agent_profile_invalid` | `agent_register` gets a blank description. | `field` |
+| `write_lock_timeout` | A write lock stayed busy before the write started. Retrying is safe. | `resource` (kind only) |
+| `message_not_written` | The write did not start under a granted or unknown advance. Post again without `advanceTo`. After a granted advance, `stage` is the destination. After an unknown answer, `stage` is omitted and the message says to check the stage. | `stage` (granted only), `advance`, `cause` (`lock_timeout`, `thread_missing`, or `internal`), `nextStep` |
+| `message_write_uncertain` | A failure after the append started, including a lock release that fails after it. Read the thread before posting again; the message may already be in `CHAT.md`. | `advance` and `stage` (granted or refused), `advance` only (unknown), none when no advance was asked |
+| `memory_busy` | Another memory operation holds the lock. | none |
+| `memory_not_prepared` | The query interpretation model is not prepared. | none |
+| `memory_rebuild_required` | The index schema or embedding provider changed. Run a full rebuild. | none |
+| `daemon_not_configured` | `workspace_unregister` has no daemon connection. | none |
+
+Bootstrap, rate-limit, cancellation, and shutdown errors keep their existing codes: `bootstrap_required`, `rate_limited`, `request_cancelled`, and `server_shutting_down`. The process-wide limiter accepts up to 60 tool calls in each fixed one-second window; excess calls are rejected immediately and are not queued. See [the migration note](mcp-migration-2026-07-28.md) for wire examples and shutdown behavior.
 
 ## Bootstrap protocol
 
@@ -215,7 +233,7 @@ The result includes the canonical `threadId` and `reference`, relative `summaryP
 
 Resolution scans thread directories in the current workspace, including open and closed threads. A candidate must be a directory with a regular `CHAT.md` file. Symbolic-link directories and symbolic-link `CHAT.md` files are excluded. The resolver does not use the derived thread index. Successful results include the canonical ID in `result.threadId`; `thread_info` also preserves its existing `id` field. This ID is present on `cursor_not_found` results as well.
 
-The read tools return `isError: true` with `thread_not_found` when there is no match, `ambiguous_thread_id` when a suffix matches multiple threads, or `invalid_thread_id` when the input contains path separators or traversal segments. Ambiguity details include sorted canonical IDs in `error.details.candidates`. `message_post` and `message_attach_artifact` continue to require full IDs.
+The read tools return `isError: true` with `thread_not_found` when there is no match, `ambiguous_thread_id` when a suffix matches multiple threads, or `invalid_thread_id` when the input contains path separators or traversal segments. Ambiguity details include sorted canonical IDs in `error.details.candidates`. Writes require the full ID: `message_post` and `message_attach_artifact` refuse a suffix with `thread_not_found` and `details.requirement: "full_thread_id"`, and refuse an unknown full ID with `thread_not_found` before any write or folder creation.
 
 ## Supervisor tools
 
@@ -234,7 +252,9 @@ The tool finds its turn through the MCP process. The run identifier comes from t
 
 Use messages for concise status, decisions, and handoffs. Use artifacts for long plans, reviews, benchmark output, logs, or detailed analysis.
 
-Artifact paths are resolved inside the workspace's `.marc/` directory. Attempts to escape that root are rejected.
+Message bodies are refused, never truncated. A body is refused with `message_rejected` when it is empty, over 2400 characters (trimmed), over 30 lines, or has more than 6 lines longer than 180 characters. Each refusal names its `rule` (`empty`, `chars`, `lines`, or `long_lines`) and reports the observed `value` and the `limit`; long lines also report the `threshold`. A refused `message_post` writes nothing and sends nothing to the daemon: it does not stamp or advance the thread.
+
+`message_attach_artifact` checks the thread and the file name before it creates any folder. The thread must exist under its full ID. The file name must be plain: no folder separator (`/` or `\`), no drive or stream separator (`:`), not `.` or `..`, not blank, and not a Windows device name such as `CON` or `NUL`. A name that is not plain is refused with `artifact_name_invalid`, and the artifact is not written, so `CHAT.md` cannot be overwritten through a relative path.
 
 ## Session identity and presence
 

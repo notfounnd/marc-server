@@ -1,12 +1,14 @@
 import fs from "node:fs/promises";
 import path from "node:path";
+import { OperationError } from "./operation-error.js";
+import { exactThreadFolder } from "./thread-resolution.js";
 import {
+  tryWithWorkspaceWriteLock,
   withWorkspaceWriteLock,
   writeFileAtomically
 } from "./write-coordination.js";
 import type {
   ThreadIndexEntry,
-  ThreadIndexHealth,
   ThreadIndexSnapshot,
   ThreadIndexStore,
   ThreadInfo,
@@ -63,26 +65,25 @@ function sortThreads(
   return threads.sort(byCreatedDesc);
 }
 
-function publicThreads(
+function toThreadInfo(entry: ThreadIndexEntry): ThreadInfo {
+  const {
+    chatMtimeMs: _chatMtimeMs,
+    summaryMtimeMs: _summaryMtimeMs,
+    ...thread
+  } = entry;
+  return thread;
+}
+
+export function publicThreads(
   snapshot: ThreadIndexSnapshot,
   options: ThreadListOptions = {}
 ): ThreadInfo[] {
   const status = options.status ?? "open";
   const threads = snapshot.threads
     .filter((thread) => status === "all" || thread.status === status)
-    .map(
-      ({
-        chatMtimeMs: _chatMtimeMs,
-        summaryMtimeMs: _summaryMtimeMs,
-        ...thread
-      }) => thread
-    );
+    .map(toThreadInfo);
 
   return sortThreads(threads, status);
-}
-
-function errorMessage(error: unknown): string {
-  return error instanceof Error ? error.message : String(error);
 }
 
 export class JsonThreadIndexStore implements ThreadIndexStore {
@@ -125,15 +126,113 @@ export class JsonThreadIndexStore implements ThreadIndexStore {
   }
 }
 
+async function readEntry(
+  id: string,
+  threadPath: string,
+  chatPath: string,
+  chatMtimeMs: number,
+  summaryPath: string,
+  summaryStat?: { mtime: Date; mtimeMs: number }
+): Promise<ThreadIndexEntry> {
+  const markdown = await readTextIfExists(chatPath);
+  const title = /^#\s+(.+)$/m.exec(markdown)?.[1] ?? id;
+  const createdAt = /^Created:\s+`(.+)`$/m.exec(markdown)?.[1] ?? "";
+
+  if (summaryStat) {
+    const summary = await readTextIfExists(summaryPath);
+    return {
+      id,
+      title,
+      path: threadPath,
+      createdAt,
+      status: "closed",
+      closedAt: parseClosedAt(summary, summaryStat.mtime),
+      summaryPath,
+      chatMtimeMs,
+      summaryMtimeMs: summaryStat.mtimeMs
+    };
+  }
+
+  return {
+    id,
+    title,
+    path: threadPath,
+    createdAt,
+    status: "open",
+    chatMtimeMs
+  };
+}
+
+export function isMissingPath(error: unknown): boolean {
+  return (
+    typeof error === "object" &&
+    error !== null &&
+    "code" in error &&
+    error.code === "ENOENT"
+  );
+}
+
+/**
+ * The info of one thread whose folder an exact, eligible check matched. It reads that folder with no lock
+ * and writes no index, so a single-thread read never waits for the index lock. Undefined when the folder
+ * is gone by the time it is read: a missing thread, not a failure.
+ */
+export async function readThreadInfoInFolder(
+  workspaceRoot: string,
+  threadId: string
+): Promise<ThreadInfo | undefined> {
+  const threadPath = await exactThreadFolder(workspaceRoot, threadId);
+  if (!threadPath) return undefined;
+  const chatPath = path.join(threadPath, "CHAT.md");
+  const summaryPath = path.join(threadPath, "SUMMARY.md");
+  try {
+    const chatStat = await fs.stat(chatPath);
+    const summaryStat = await fs.stat(summaryPath).catch(() => undefined);
+    const entry = await readEntry(
+      threadId,
+      threadPath,
+      chatPath,
+      chatStat.mtimeMs,
+      summaryPath,
+      summaryStat
+    );
+    return toThreadInfo(entry);
+  } catch (error) {
+    if (isMissingPath(error)) return undefined;
+    throw error;
+  }
+}
+
+/** The CHAT.md of a thread matched a moment ago. A folder removed since then is a missing thread, not a failure. */
+export async function readChatInFolder(threadPath: string): Promise<string> {
+  try {
+    return await fs.readFile(path.join(threadPath, "CHAT.md"), "utf8");
+  } catch (error) {
+    if (isMissingPath(error)) {
+      throw new OperationError("thread_not_found", "The thread was not found.");
+    }
+    throw error;
+  }
+}
+
 export class ThreadIndexReconciler {
   constructor(
     private readonly threadsRoot: string,
     private readonly store: ThreadIndexStore
   ) {}
 
+  /**
+   * Lists threads. It tries the index lock once. When another process holds it, the list is built from the
+   * thread folders with the same filters and order, and the index file is left as it is.
+   */
   async list(options: ThreadListOptions = {}): Promise<ThreadInfo[]> {
-    const snapshot = await this.reconcile();
-    return publicThreads(snapshot, options);
+    const attempt = await tryWithWorkspaceWriteLock(
+      path.dirname(this.threadsRoot),
+      "thread-index",
+      () => this.reconcileUnlocked()
+    );
+    if (attempt.acquired) return publicThreads(attempt.value, options);
+    return publicThreads(await this.scan(), options);
   }
 
   async reconcile(): Promise<ThreadIndexSnapshot> {
@@ -145,6 +244,13 @@ export class ThreadIndexReconciler {
   }
 
   private async reconcileUnlocked(): Promise<ThreadIndexSnapshot> {
+    const snapshot = await this.scan();
+    await this.store.save(snapshot);
+    return snapshot;
+  }
+
+  /** Builds the snapshot from the thread folders, reusing stored entries whose files did not change. Writes nothing. */
+  private async scan(): Promise<ThreadIndexSnapshot> {
     const previous = await this.store.load();
     const previousById = new Map(
       (previous?.threads ?? []).map((thread) => [thread.id, thread])
@@ -174,7 +280,7 @@ export class ThreadIndexReconciler {
       }
 
       nextThreads.push(
-        await this.readEntry(
+        await readEntry(
           entry.name,
           threadPath,
           chatPath,
@@ -190,119 +296,7 @@ export class ThreadIndexReconciler {
       updatedAt: new Date().toISOString(),
       threads: nextThreads
     };
-    await this.store.save(snapshot);
     return snapshot;
-  }
-
-  private async readEntry(
-    id: string,
-    threadPath: string,
-    chatPath: string,
-    chatMtimeMs: number,
-    summaryPath: string,
-    summaryStat?: { mtime: Date; mtimeMs: number }
-  ): Promise<ThreadIndexEntry> {
-    const markdown = await readTextIfExists(chatPath);
-    const title = /^#\s+(.+)$/m.exec(markdown)?.[1] ?? id;
-    const createdAt = /^Created:\s+`(.+)`$/m.exec(markdown)?.[1] ?? "";
-
-    if (summaryStat) {
-      const summary = await readTextIfExists(summaryPath);
-      return {
-        id,
-        title,
-        path: threadPath,
-        createdAt,
-        status: "closed",
-        closedAt: parseClosedAt(summary, summaryStat.mtime),
-        summaryPath,
-        chatMtimeMs,
-        summaryMtimeMs: summaryStat.mtimeMs
-      };
-    }
-
-    return {
-      id,
-      title,
-      path: threadPath,
-      createdAt,
-      status: "open",
-      chatMtimeMs
-    };
-  }
-}
-
-export class BackgroundThreadIndexReconciler {
-  private rebuildPromise?: Promise<ThreadIndexSnapshot>;
-  private lastError: string | null = null;
-  private lastRebuildAt?: string;
-
-  constructor(
-    private readonly threadsRoot: string,
-    private readonly store: ThreadIndexStore
-  ) {}
-
-  async list(options: ThreadListOptions = {}): Promise<ThreadInfo[]> {
-    const snapshot = await this.store.load();
-    if (!snapshot) {
-      return publicThreads(await this.rebuild(), options);
-    }
-
-    return publicThreads(snapshot, options);
-  }
-
-  async rebuild(): Promise<ThreadIndexSnapshot> {
-    if (this.rebuildPromise) return this.rebuildPromise;
-
-    const reconciler = new ThreadIndexReconciler(this.threadsRoot, this.store);
-    this.rebuildPromise = reconciler
-      .reconcile()
-      .then((snapshot) => {
-        this.lastError = null;
-        this.lastRebuildAt = snapshot.updatedAt;
-        return snapshot;
-      })
-      .catch((error: unknown) => {
-        this.lastError = errorMessage(error);
-        throw error;
-      })
-      .finally(() => {
-        this.rebuildPromise = undefined;
-      });
-
-    return this.rebuildPromise;
-  }
-
-  async health(): Promise<ThreadIndexHealth> {
-    const snapshot = await this.store.load();
-
-    if (this.rebuildPromise) {
-      return {
-        status: "rebuilding",
-        rebuilding: true,
-        lastRebuildAt: this.lastRebuildAt ?? snapshot?.updatedAt,
-        lastError: this.lastError,
-        threadCount: snapshot?.threads.length ?? 0
-      };
-    }
-
-    if (this.lastError) {
-      return {
-        status: snapshot ? "degraded" : "unavailable",
-        rebuilding: false,
-        lastRebuildAt: this.lastRebuildAt ?? snapshot?.updatedAt,
-        lastError: this.lastError,
-        threadCount: snapshot?.threads.length ?? 0
-      };
-    }
-
-    return {
-      status: snapshot ? "ready" : "unavailable",
-      rebuilding: false,
-      lastRebuildAt: this.lastRebuildAt ?? snapshot?.updatedAt,
-      lastError: null,
-      threadCount: snapshot?.threads.length ?? 0
-    };
   }
 }
 

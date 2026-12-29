@@ -180,7 +180,7 @@ Restart the MCP server from VS Code, then ask Copilot Agent mode to register the
 
 ## MCP protocol
 
-The stdio server supports the MCP protocol revision `2026-07-28` and rejects legacy initialization. Restart the MCP client after updating mARC so it starts the new server process and discovers the current 26-tool catalog. Discovery and `tools/list` responses use private, zero-TTL cache hints; tool availability does not depend on workspace bootstrap.
+The stdio server supports the MCP protocol revision `2026-07-28` and rejects legacy initialization. Restart the MCP client after updating mARC so it starts the new server process and discovers the current 28-tool catalog. Discovery and `tools/list` responses use private, zero-TTL cache hints; tool availability does not depend on workspace bootstrap.
 
 See [MCP tools](docs/mcp-tools.md) for the client contract and [MCP protocol migration](docs/mcp-migration-2026-07-28.md) for compatibility details. Keep the server configured per target repository as described above.
 

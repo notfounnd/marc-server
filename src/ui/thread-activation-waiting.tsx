@@ -10,6 +10,7 @@ import {
   waitingItemsOf,
   type WaitingKind
 } from "./thread-activation-waiting-model.js";
+import type { ThreadPending } from "./thread-activation-acting.js";
 import type { Message, ThreadActivationView, Translate } from "./types.js";
 
 export type { WaitingAct } from "./thread-activation-waiting-rows.js";
@@ -18,6 +19,7 @@ export type WaitingProps = {
   view: ThreadActivationView;
   messages: Message[];
   busy: boolean;
+  pending: ThreadPending;
   goTo: (href: string) => void;
   onAct: (act: WaitingAct) => void;
   t: Translate;
@@ -31,6 +33,7 @@ export function ActivationWaitingSection({
   view,
   messages,
   busy,
+  pending,
   goTo,
   onAct,
   t
@@ -41,6 +44,7 @@ export function ActivationWaitingSection({
   const context: RowContext = {
     messages,
     busy,
+    pending,
     goTo,
     onAct,
     t,

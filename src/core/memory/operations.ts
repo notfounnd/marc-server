@@ -1,3 +1,4 @@
+import { OperationError } from "../operation-error.js";
 import type { WorkspaceInfo } from "../types.js";
 import { LanceDbMemoryVectorStore, readMemoryManifest } from "./store.js";
 import { rebuildAllMemory, reconcileMemory } from "./rebuild-operations.js";
@@ -70,7 +71,10 @@ export async function prepareMemoryInWorkspace(
     };
   });
   if (!attempt.acquired)
-    throw new Error("Another memory operation is already running.");
+    throw new OperationError(
+      "memory_busy",
+      "Another memory operation is already running."
+    );
   return attempt.value;
 }
 
@@ -157,7 +161,10 @@ export async function purgeMemoryInWorkspace(
     );
   });
   if (!attempt.acquired)
-    throw new Error("Another memory operation is already running.");
+    throw new OperationError(
+      "memory_busy",
+      "Another memory operation is already running."
+    );
   return attempt.value;
 }
 

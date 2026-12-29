@@ -162,7 +162,7 @@ test("unknown tools use JSON-RPC errors while invalid and domain calls use isErr
   assert.ok("result" in domainFailure);
   assert.equal(domainFailure.result.isError, true);
   const domainContent = domainFailure.result.content as Array<{ text: string }>;
-  assert.match(domainContent[0].text, /internal_error/);
+  assert.match(domainContent[0].text, /"code": "agent_not_found"/);
 });
 
 function assertProtocolVersionGuidance(message: JSONRPCMessage): void {

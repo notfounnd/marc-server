@@ -1,5 +1,6 @@
 import fs from "node:fs/promises";
 import { slugify } from "./ids.js";
+import { OperationError } from "./operation-error.js";
 import { safeJoin } from "./paths.js";
 import {
   agentWriteResource,
@@ -73,10 +74,22 @@ export async function readAgentProfileInWorkspace(
   info: WorkspaceInfo,
   agentId: string
 ): Promise<string> {
-  return fs.readFile(
-    safeJoin(info.marcPath, "agents", `${slugify(agentId)}.md`),
-    "utf8"
+  const profilePath = safeJoin(
+    info.marcPath,
+    "agents",
+    `${slugify(agentId)}.md`
   );
+  try {
+    return await fs.readFile(profilePath, "utf8");
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === "ENOENT") {
+      throw new OperationError(
+        "agent_not_found",
+        "The agent profile was not found."
+      );
+    }
+    throw error;
+  }
 }
 
 async function exists(filePath: string): Promise<boolean> {
@@ -128,7 +141,11 @@ function renderAgentProfile(
 ): string {
   const description = normalizeAgentDescription(profile.description);
   if (!description) {
-    throw new Error("Agent description is required.");
+    throw new OperationError(
+      "agent_profile_invalid",
+      "Agent description is required.",
+      { field: "description" }
+    );
   }
 
   return [

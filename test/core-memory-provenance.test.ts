@@ -283,7 +283,10 @@ test("a schema 6 manifest reports incompatible status and refuses reconciliation
   assert.equal(status.status, "incompatible");
   await assert.rejects(
     reconcileMemoryInWorkspace(info, { provider, reranker, store }),
-    /Memory schema changed/
+    {
+      code: "memory_rebuild_required",
+      message: "Memory schema changed. Run a full rebuild."
+    }
   );
 });
 

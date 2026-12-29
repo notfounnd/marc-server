@@ -320,6 +320,6 @@ test("thread resolution includes closed threads and stays workspace-local", asyn
   assert.equal(writeBySuffix.isError, true);
   assert.equal(
     toolJson<{ error: { code: string } }>(writeBySuffix).error.code,
-    "internal_error"
+    "thread_not_found"
   );
 });

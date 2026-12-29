@@ -18,6 +18,7 @@ Agent registration and managed recommendation refreshes also read existing Markd
 
 - Cooperative mARC writers do not overwrite each other's Markdown updates for the same logical resource.
 - Readers observe a prior complete replacement target or the next complete replacement target, not a partially written file.
+- Reading a thread does not wait for the thread index lock. A single-thread read checks its folder with the write eligibility rule and reads it with no lock and no index write. A listing tries the lock once and, when another process holds it, builds the list from the thread folders without saving the index. The background rebuild and the summary projection refresh still wait for the lock.
 - Artifact file creation and message metadata publication are not a multi-file transaction; an interrupted operation can leave an orphan artifact that workspace audit can report.
 - External manual file edits do not participate in mARC locks and therefore do not receive serialization guarantees.
 - Lock files and index snapshots are disposable coordination/cache state and do not replace Markdown as the source of truth.

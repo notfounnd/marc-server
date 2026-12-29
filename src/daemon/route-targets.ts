@@ -1,5 +1,5 @@
 import type http from "node:http";
-import { listThreadsInWorkspace } from "../core/threads.js";
+import { readThreadInfoInFolder } from "../core/thread-index.js";
 import type { ThreadInfo, WorkspaceInfo } from "../core/types.js";
 import { text } from "./http.js";
 import type { DaemonStore } from "./store.js";
@@ -36,8 +36,7 @@ export async function threadFor(
   const workspace = await workspaceFor(context, workspaceParam);
   if (!workspace) return undefined;
   const threadId = decodeURIComponent(threadParam);
-  const threads = await listThreadsInWorkspace(workspace, { status: "all" });
-  const thread = threads.find((item) => item.id === threadId);
+  const thread = await readThreadInfoInFolder(workspace.rootPath, threadId);
   if (thread) return { workspace, threadId, thread };
   text(context.response, 404, "Thread not found");
   return undefined;

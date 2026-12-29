@@ -1,5 +1,6 @@
 import * as React from "react";
 import { PermissionBlock } from "./thread-activation-permission-block.js";
+import { ActingNote, permissionKeyOf } from "./thread-activation-acting.js";
 import type { WaitingItem } from "./thread-activation-waiting-model.js";
 import type { RowContext } from "./thread-activation-waiting-rows.js";
 
@@ -28,6 +29,13 @@ export function hostPermissionRow(item: WaitingItem, context: RowContext) {
             decision,
             host: request.host
           })
+        }
+        extra={
+          <ActingNote
+            pending={context.pending}
+            actionKey={permissionKeyOf(request.requestId)}
+            t={t}
+          />
         }
       />
     </>

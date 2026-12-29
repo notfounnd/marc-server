@@ -1,7 +1,9 @@
 import fs from "node:fs/promises";
 import path from "node:path";
 import { addArtifactToMessage } from "./markdown.js";
+import { OperationError } from "./operation-error.js";
 import { safeJoin } from "./paths.js";
+import { assertFullThreadId } from "./thread-resolution.js";
 import type { ChatMessage, WorkspaceInfo } from "./types.js";
 import {
   threadWriteResource,
@@ -9,16 +11,46 @@ import {
   writeFileAtomically
 } from "./write-coordination.js";
 
+/** Windows device names; a file with one of these names is never a plain artifact. */
+const WINDOWS_DEVICE_NAME = /^(con|prn|aux|nul|com\d|lpt\d)(\..*)?$/i;
+
+/**
+ * The thread must exist under its full ID before any folder is created, and the file name must be a
+ * plain name that stays inside the thread's artifacts folder. Both checks run before the lock.
+ */
 export async function attachArtifactInWorkspace(
   info: WorkspaceInfo,
   threadId: string,
   fileName: string,
   content: string
 ): Promise<string> {
+  assertPlainFileName(fileName);
+  await assertFullThreadId(info.rootPath, threadId);
   return withWorkspaceWriteLock(
     info.marcPath,
     threadWriteResource(threadId),
     () => writeArtifactInWorkspace(info, threadId, fileName, content)
+  );
+}
+
+/**
+ * A plain file name: no folder, no parent reference, no drive or stream separator, not a device name.
+ */
+function assertPlainFileName(fileName: string): void {
+  if (isPlainFileName(fileName.trim())) return;
+  throw new OperationError(
+    "artifact_name_invalid",
+    "The artifact file name must be a plain file name."
+  );
+}
+
+function isPlainFileName(name: string): boolean {
+  return (
+    name !== "" &&
+    name !== "." &&
+    name !== ".." &&
+    !/[\\/:]/.test(name) &&
+    !WINDOWS_DEVICE_NAME.test(name)
   );
 }
 

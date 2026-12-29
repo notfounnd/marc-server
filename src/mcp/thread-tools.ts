@@ -9,6 +9,12 @@ import {
   writeThreadSummary
 } from "../core/workspace.js";
 import { ThreadSummaryError } from "../core/thread-summary.js";
+import {
+  LONG_LINE_CHARS,
+  MAX_LONG_LINES,
+  MAX_MESSAGE_CHARS,
+  MAX_MESSAGE_LINES
+} from "../core/guards.js";
 import type { ChatMessage } from "../core/types.js";
 import { fetchThreadActivity, observeSessionActivity } from "./daemon.js";
 import { gatedSchema, toolError, withBootstrap } from "./responses.js";
@@ -86,7 +92,7 @@ export function registerThreadTools(
     server,
     coordinator,
     "message_post",
-    "Append a structured Markdown message to a thread. Keep messages simple, direct, and short or medium length; attach long detail as artifacts. In a governed thread, the lead can pass advanceTo, a later stage, to advance the stage with this message; a refused advance still posts the message and reports why in the result.",
+    `Append a structured Markdown message to a thread. Keep a message at most ${MAX_MESSAGE_CHARS} characters, at most ${MAX_MESSAGE_LINES} lines, and at most ${MAX_LONG_LINES} lines longer than ${LONG_LINE_CHARS} characters; attach long detail as artifacts. Pass the full thread ID: a suffix is refused for writes. In a governed thread, the lead can pass advanceTo, a later stage, to advance the stage with this message; a refused advance still posts the message and reports why in the result.`,
     gatedSchema({
       threadId: z.string().min(1),
       agentId: z.string().min(1),
@@ -133,7 +139,7 @@ export function registerThreadTools(
     server,
     coordinator,
     "message_attach_artifact",
-    "Write an artifact under a thread artifacts folder and return its relative link.",
+    "Write an artifact under a thread artifacts folder and return its relative link. Pass the full thread ID and a plain file name: no folder, parent reference, drive, or colon.",
     gatedSchema({
       threadId: z.string().min(1),
       fileName: z.string().min(1),

@@ -1,10 +1,15 @@
 import type { ActivationValidationError, Translate } from "./types.js";
 
-/** A failed save or recovery, read from the error text the app throws for a non-OK response. */
+/**
+ * A failed save, recovery, action or read. `unknown` is an answer that is not JSON, such as a plain-text
+ * error or a network error: its text is shown as it came. `unusable` is a JSON body the panel does not
+ * recognize: its text is never shown, only the generic line.
+ */
 export type ServerFailure =
   | { kind: "invalid"; errors: ActivationValidationError[] }
   | { kind: "refused"; reason: string }
-  | { kind: "unknown"; text: string };
+  | { kind: "unknown"; text: string }
+  | { kind: "unusable" };
 
 /** Dispatch table: a server refusal reason to its message. Unknown reasons show as they come. */
 const REFUSAL_LINES: Partial<Record<string, string>> = {
@@ -73,6 +78,8 @@ const SHOWN_ABOVE_REASONS: readonly string[] = [
   "ledger_restored"
 ];
 const SHOWN_ABOVE_LINE = "Nothing was saved. The state is shown above.";
+const UNUSABLE_LINE =
+  "The daemon did not give a usable answer. Try again in a moment.";
 
 /** Dispatch table: a validation code to its message. */
 const CODE_LINES: Partial<Record<string, string>> = {
@@ -109,9 +116,27 @@ export function issueTextOf(
   });
 }
 
+/** A response body read as JSON, or the text that is not JSON at all. */
+type ParsedBody = { json: true; value: unknown } | { json: false };
+
+function parsedBodyOf(text: string): ParsedBody {
+  try {
+    return { json: true, value: JSON.parse(text) };
+  } catch {
+    return { json: false };
+  }
+}
+
+/**
+ * Reads the failure of a request from the error the app throws for it: the response body as the message,
+ * or the network error itself. A body that is not JSON keeps its text; a JSON body the panel does not
+ * recognize keeps nothing but the fact that it was unusable.
+ */
 export function serverFailureOf(error: unknown): ServerFailure {
   const text = error instanceof Error ? error.message : String(error);
-  const body = parseBody(text);
+  const parsed = parsedBodyOf(text);
+  if (!parsed.json) return { kind: "unknown", text };
+  const body = isRecord(parsed.value) ? parsed.value : {};
   if (Array.isArray(body.errors)) {
     return {
       kind: "invalid",
@@ -124,34 +149,30 @@ export function serverFailureOf(error: unknown): ServerFailure {
   if (typeof body.error === "string") {
     return { kind: "refused", reason: body.error };
   }
-  return { kind: "unknown", text };
-}
-
-function parseBody(text: string): Record<string, unknown> {
-  try {
-    const value: unknown = JSON.parse(text);
-    return isRecord(value) ? value : {};
-  } catch {
-    return {};
-  }
+  return { kind: "unusable" };
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
 }
 
-/** The lines a failed save or recovery shows. */
+/**
+ * The lines of a failure, for the footer and for the card that acted. The card and the footer share this
+ * one mapping, so a body reads the same wherever it shows.
+ */
 export function failureLinesOf(failure: ServerFailure, t: Translate): string[] {
   if (failure.kind === "invalid") {
     return failure.errors.map((error) => issueTextOf(error, t));
   }
   if (failure.kind === "refused") return [refusalTextOf(failure.reason, t)];
-  return [failure.text];
+  if (failure.kind === "unknown") return [failure.text];
+  return [t(UNUSABLE_LINE)];
 }
 
 /** Every message key of this module, for the catalog test. Table keys are not literal t() calls. */
 export const FAILURE_LABEL_KEYS: string[] = [
   SHOWN_ABOVE_LINE,
+  UNUSABLE_LINE,
   ...Object.values(REFUSAL_LINES).filter(
     (text): text is string => text !== undefined
   ),

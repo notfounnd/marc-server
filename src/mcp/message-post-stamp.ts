@@ -4,7 +4,8 @@ import {
 } from "../core/activation-policy-store.js";
 import {
   appendStampedMessageInWorkspace,
-  appendMessageInWorkspace
+  appendMessageInWorkspace,
+  assertMessageWritable
 } from "../core/threads.js";
 import { isRecord } from "../core/activation-rules.js";
 import { isFixedStage, type FixedStage } from "../core/activation-stages.js";
@@ -25,6 +26,7 @@ import {
   type AdvanceReport,
   type AdvanceRequest
 } from "./advance-call.js";
+import { writeStamped, type StampedWriter } from "./message-write-failure.js";
 import type { McpOptions } from "./types.js";
 
 type Stamp = Parameters<typeof appendStampedMessageInWorkspace>[3];
@@ -82,9 +84,11 @@ export async function postMessageWithActivation(
   workspaceRoot: string,
   threadId: string,
   input: MessageInput,
-  advance?: AdvanceRequest
+  advance?: AdvanceRequest,
+  writer: StampedWriter = appendStampedMessageInWorkspace
 ): Promise<PostedMessage> {
   const info = await initWorkspace(workspaceRoot);
+  await assertMessageWritable(info, threadId, input.body);
   if (!(await isGoverned(info, threadId))) {
     return plainPost(
       info,
@@ -105,12 +109,7 @@ export async function postMessageWithActivation(
     prepared,
     advance
   );
-  const message = await appendStampedMessageInWorkspace(
-    info,
-    threadId,
-    input,
-    plan.stamp
-  );
+  const message = await writeStamped(writer, info, threadId, input, plan);
   return settle(
     options,
     info,
