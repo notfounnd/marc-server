@@ -75,3 +75,10 @@ export type MemorySource = {
 
 // status.ts still names the summary-only type; it is an alias of MemorySource.
 export type ThreadSummarySource = MemorySource;
+
+// What status and reconcile compare: a source's path, type, thread, authority,
+// and content hash. A MemorySource satisfies it.
+export type SourceFingerprint = Pick<
+  MemorySource,
+  "sourceType" | "threadId" | "sourcePath" | "authority" | "sha256"
+>;

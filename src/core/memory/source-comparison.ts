@@ -1,4 +1,7 @@
-import { MEMORY_SOURCE_LAYERS, type MemorySource } from "./sources/contract.js";
+import {
+  MEMORY_SOURCE_LAYERS,
+  type SourceFingerprint
+} from "./sources/contract.js";
 import type { MemoryManifest, MemoryManifestRecord } from "./types.js";
 
 /** The sources that differ from the manifest: new or changed ones, and records whose source is gone. */
@@ -14,7 +17,7 @@ export type SourceComparison = {
  * has work to do.
  */
 export function compareSourcesToManifest(
-  sources: readonly MemorySource[],
+  sources: readonly SourceFingerprint[],
   manifest: MemoryManifest
 ): SourceComparison {
   const previous = new Map(
@@ -40,7 +43,7 @@ export function compareSourcesToManifest(
 // The hash covers only the content. Authority, layer, and source type are stored in
 // every indexed record too, so a change in any of them re-indexes the source.
 export function isChangedSource(
-  source: MemorySource,
+  source: SourceFingerprint,
   record: MemoryManifestRecord | undefined
 ): boolean {
   if (!record) return true;

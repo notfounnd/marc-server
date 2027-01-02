@@ -33,16 +33,26 @@ export async function isPhysicallyContained(
   rootPath: string,
   filePath: string
 ): Promise<boolean> {
-  const realRoot = await realPath(rootPath);
+  return isContainedIn(await realPath(rootPath), rootPath, filePath);
+}
+
+// The same rule with the real root already resolved, so one read can resolve
+// the root once. An unresolved root contains nothing.
+export async function isContainedIn(
+  realRoot: string | undefined,
+  rootPath: string,
+  filePath: string
+): Promise<boolean> {
+  if (realRoot === undefined) return false;
   const realFile = await realPath(filePath);
-  if (realRoot === undefined || realFile === undefined) return false;
+  if (realFile === undefined) return false;
   const physical = path.relative(realRoot, realFile);
   if (!isInsideRelative(physical)) return false;
   const lexical = path.relative(rootPath, filePath);
   return comparableRelative(physical) === comparableRelative(lexical);
 }
 
-function realPath(filePath: string): Promise<string | undefined> {
+export function realPath(filePath: string): Promise<string | undefined> {
   return new Promise((resolve) => {
     realpath.native(filePath, (error, resolved) =>
       resolve(error ? undefined : resolved)
@@ -59,12 +69,6 @@ function comparableRelative(relativePath: string): string {
   const slashed = relativePath.replaceAll("\\", "/");
   if (process.platform !== "win32") return slashed;
   return slashed.toLowerCase();
-}
-
-export function definedFiles(
-  files: Array<RegularFile | undefined>
-): RegularFile[] {
-  return files.filter((file): file is RegularFile => file !== undefined);
 }
 
 export function rootRelativePath(

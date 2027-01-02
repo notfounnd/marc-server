@@ -5,44 +5,49 @@ import {
   type MemoryChunk,
   type MemorySource
 } from "./contract.js";
-import { rootRelativePath, sha256Hex, sourceHash } from "./files.js";
+import { FileSession, type MemoryFilePort } from "./file-session.js";
+import { rootRelativePath } from "./files.js";
 import { markdownToIndexText } from "./markdown-text.js";
+import { memorySourcesOf, type SourceIdentity } from "./identity.js";
 import {
   parseMarkdownSections,
   sectionsOrOverview,
   sourceLines
 } from "./sections.js";
-import { readClosedThreads, type ClosedThread } from "./threads.js";
+import { resolveClosedThreads, type ClosedThread } from "./threads.js";
 
 const SUMMARY_LEVELS = [2];
 
-export async function readSummarySources(
-  info: WorkspaceInfo
-): Promise<MemorySource[]> {
-  const threads = await readClosedThreads(info);
-  return threads.map((thread) => summarySource(info, thread));
+export function summaryIdentities(
+  info: WorkspaceInfo,
+  threads: readonly ClosedThread[]
+): SourceIdentity[] {
+  return threads.map(
+    (thread): SourceIdentity => ({
+      sourceType: "summary",
+      threadId: thread.threadId,
+      title: thread.title,
+      closedAt: thread.closedAt,
+      summaryPath: thread.summaryPath,
+      relativeSummaryPath: thread.relativeSummaryPath,
+      reference: thread.reference,
+      sourcePath: rootRelativePath(info, thread.summaryPath),
+      authority: MEMORY_SOURCE_AUTHORITIES.summary,
+      hashTitle: thread.title,
+      file: thread.summary,
+      chunks: (markdown) =>
+        summaryChunks(thread.threadId, thread.title, markdown)
+    })
+  );
 }
 
-function summarySource(
+export async function readSummarySources(
   info: WorkspaceInfo,
-  thread: ClosedThread
-): MemorySource {
-  return {
-    sourceType: "summary",
-    threadId: thread.threadId,
-    title: thread.title,
-    closedAt: thread.closedAt,
-    summaryPath: thread.summaryPath,
-    relativeSummaryPath: thread.relativeSummaryPath,
-    reference: thread.reference,
-    markdown: thread.summaryMarkdown,
-    sourcePath: rootRelativePath(info, thread.summaryPath),
-    sourceSha256: sha256Hex(thread.summary.bytes),
-    sha256: sourceHash(thread.summaryMarkdown, thread.title),
-    mtimeMs: thread.summary.mtimeMs,
-    authority: MEMORY_SOURCE_AUTHORITIES.summary,
-    chunks: summaryChunks(thread.threadId, thread.title, thread.summaryMarkdown)
-  };
+  port?: MemoryFilePort
+): Promise<MemorySource[]> {
+  const session = new FileSession(info.rootPath, port);
+  const threads = await resolveClosedThreads(info, session);
+  return memorySourcesOf(summaryIdentities(info, threads));
 }
 
 function summaryChunks(

@@ -104,7 +104,7 @@ async function refreshAll() {
   if (state.busy || !state.tokenLocked) return;
   state.busy = true;
   try {
-    await api("/api/status");
+    await api("/api/status?scope=daemon");
     setStatus("ok", "Connected");
     await refreshWorkspaces();
     if (state.selectedWorkspace) await refreshWorkspaceDetails();

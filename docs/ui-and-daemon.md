@@ -35,7 +35,7 @@ Detached mode also writes `.marc-daemon/daemon.json` and `.marc-daemon/daemon.lo
 
 Detached daemons auto-idle by default. When there are no MCP leases, no UI/SSE clients, and no recent activity, the daemon closes itself after the configured timeout. Foreground mode does not auto-idle by default.
 
-`marc daemon status` uses detached runtime state when `.marc-daemon/daemon.json` exists. If no state file exists, it falls back to the local `/api/status` endpoint so foreground development daemons are reported as running instead of stopped.
+`marc daemon status` uses detached runtime state when `.marc-daemon/daemon.json` exists. If no state file exists, it falls back to the local `/api/status?scope=daemon` endpoint so foreground development daemons are reported as running instead of stopped. That light answer reads no workspace, so the fallback does not wait for workspace health. A daemon whose event loop is busy with other work can still answer late.
 
 ## Token
 
@@ -187,6 +187,7 @@ The daemon API is local infrastructure for the UI and nearby tooling. MCP client
 | Method | Route | Use |
 |---|---|---|
 | `GET` | `/api/status` | Read daemon status, including workspace registry, thread index health, and memory health. |
+| `GET` | `/api/status?scope=daemon` | Read only the daemon module: `{ ok, sqlite, modules: { daemon } }`. It reads no workspace and starts no rebuild. The `marc wait`, `marc open`, and `marc daemon status` probes use it. Any other `scope` value, or a repeated `scope`, answers `400`. |
 | `GET` | `/api/events` | Open the Server-Sent Events stream used by the UI. |
 | `PUT` | `/api/leases/:clientId` | Create or renew an MCP lease for detached daemon idle tracking. |
 | `DELETE` | `/api/leases/:clientId` | Remove an MCP lease. |
@@ -239,7 +240,7 @@ State kept by the daemon lives under its data directory, outside the repository.
 
 The API uses the daemon bearer token. It is not a public remote API surface.
 
-`/api/status` keeps the compatibility field `ok: boolean` and includes module health under `modules`. The thread index module reports each registered workspace as `ready`, `rebuilding`, `degraded`, or `unavailable`; the UI uses this to keep the last known thread list visible while a background rebuild finishes.
+`/api/status` keeps the compatibility field `ok: boolean` and includes module health under `modules`. With `scope=daemon`, `ok` is `true` whenever the daemon answers; the full `ok` still turns `false` when a thread index is degraded or unavailable. The light scope never starts a thread index or memory rebuild. Reading the full workspace status, from the UI or from the `workspace_status` tool, can still start a rebuild, and so can a summary write. The thread index module reports each registered workspace as `ready`, `rebuilding`, `degraded`, or `unavailable`; the UI uses this to keep the last known thread list visible while a background rebuild finishes.
 
 The memory module reports each registered workspace under `modules.memory.workspaces`. Its status values are `ready`, `stale`, `missing`, `model_missing`, `incompatible`, `preparing`, `rebuilding`, or `degraded`. The health payload also includes `autoRebuild`, `embeddingBatchSize`, `preparing`, `rebuilding`, `lastPreparedAt`, `lastRebuildAt`, and `lastError`. The UI renders this as a compact database icon on each workspace card. Missing or stale memory does not make the daemon disconnected; it only indicates that agents may need model preparation or memory rebuild before relying on semantic recall.
 

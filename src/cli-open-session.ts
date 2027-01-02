@@ -44,7 +44,7 @@ export type OwnerRef = {
 };
 
 export type DaemonClient = {
-  /** GET /api/status. It needs the token, so its answer proves that the token is accepted. */
+  /** GET /api/status?scope=daemon. It reads no workspace, and its answer proves that the token is accepted. */
   status(): Promise<DaemonReply>;
   sessions(workspaceId: string, threadId: string): Promise<DaemonReply>;
   acquire(body: AcquireRequest): Promise<DaemonReply>;
@@ -161,7 +161,7 @@ export function createDaemonClient(
   const call = (method: string, route: string, body?: unknown) =>
     callDaemon(access, method, route, body, fetcher);
   return {
-    status: () => call("GET", "/api/status"),
+    status: () => call("GET", "/api/status?scope=daemon"),
     sessions: (workspaceId, threadId) =>
       call(
         "GET",

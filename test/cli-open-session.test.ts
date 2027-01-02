@@ -103,7 +103,7 @@ test("the client sends the bearer token and the route of each call, and reads th
   assert.equal(JSON.parse(sent[0].body ?? "{}").clientPid, 9);
 });
 
-test("the status probe is a GET of /api/status with the bearer token", async () => {
+test("the status probe is a GET of /api/status?scope=daemon with the bearer token", async () => {
   const { fetcher, sent } = recordingFetch(
     200,
     JSON.stringify({ status: "running" })
@@ -114,7 +114,7 @@ test("the status probe is a GET of /api/status with the bearer token", async () 
   );
   const reply = await client.status();
   assert.deepEqual(reply, { status: 200, body: { status: "running" } });
-  assert.equal(sent[0].url, "http://127.0.0.1:4187/api/status");
+  assert.equal(sent[0].url, "http://127.0.0.1:4187/api/status?scope=daemon");
   assert.equal(sent[0].method, "GET");
   assert.equal(sent[0].authorization, "Bearer probe-token");
 });

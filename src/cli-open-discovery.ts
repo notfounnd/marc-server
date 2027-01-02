@@ -98,7 +98,7 @@ export async function connectDaemon(
   return client;
 }
 
-/** GET /api/status with the token. 401 means the daemon refuses it; anything else is a failure. */
+/** GET /api/status?scope=daemon with the token. 401 means the daemon refuses it; anything else is a failure. */
 async function probeDaemon(client: DaemonClient): Promise<void> {
   const reply = await guard(
     () => client.status(),

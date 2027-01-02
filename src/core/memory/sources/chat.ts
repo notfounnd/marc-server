@@ -6,9 +6,11 @@ import {
   type MemoryChunk,
   type MemorySource
 } from "./contract.js";
-import { rootRelativePath, sha256Hex, sourceHash } from "./files.js";
+import { FileSession, type MemoryFilePort } from "./file-session.js";
+import { rootRelativePath } from "./files.js";
 import { markdownToIndexText } from "./markdown-text.js";
-import { readClosedThreads, type ClosedThread } from "./threads.js";
+import { memorySourcesOf, type SourceIdentity } from "./identity.js";
+import { resolveClosedThreads, type ClosedThread } from "./threads.js";
 
 const MESSAGE_PATTERN =
   /<!-- marc-message([\s\S]*?)-->\s*([\s\S]*?)\s*<!-- \/marc-message -->/g;
@@ -37,17 +39,28 @@ export function findMessageLines(
 
 // Closed threads only; each CHAT.md becomes one source with one section per
 // message.
-export async function readChatSources(
-  info: WorkspaceInfo
-): Promise<MemorySource[]> {
-  const threads = await readClosedThreads(info);
-  return threads.flatMap((thread) => chatSource(info, thread));
+export function chatIdentities(
+  info: WorkspaceInfo,
+  threads: readonly ClosedThread[]
+): SourceIdentity[] {
+  return threads.flatMap((thread) => chatIdentity(info, thread));
 }
 
-function chatSource(info: WorkspaceInfo, thread: ClosedThread): MemorySource[] {
+export async function readChatSources(
+  info: WorkspaceInfo,
+  port?: MemoryFilePort
+): Promise<MemorySource[]> {
+  const session = new FileSession(info.rootPath, port);
+  const threads = await resolveClosedThreads(info, session);
+  return memorySourcesOf(chatIdentities(info, threads));
+}
+
+function chatIdentity(
+  info: WorkspaceInfo,
+  thread: ClosedThread
+): SourceIdentity[] {
   const chat = thread.chat;
   if (!chat) return [];
-  const markdown = chat.bytes.toString("utf8");
   return [
     {
       sourceType: "chat",
@@ -57,13 +70,11 @@ function chatSource(info: WorkspaceInfo, thread: ClosedThread): MemorySource[] {
       summaryPath: thread.summaryPath,
       relativeSummaryPath: thread.relativeSummaryPath,
       reference: thread.reference,
-      markdown,
       sourcePath: rootRelativePath(info, chat.path),
-      sourceSha256: sha256Hex(chat.bytes),
-      sha256: sourceHash(markdown, thread.title),
-      mtimeMs: chat.mtimeMs,
       authority: MEMORY_SOURCE_AUTHORITIES.chat,
-      chunks: messageChunks(thread.threadId, markdown)
+      hashTitle: thread.title,
+      file: chat,
+      chunks: (markdown) => messageChunks(thread.threadId, markdown)
     }
   ];
 }

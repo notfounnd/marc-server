@@ -1,49 +1,68 @@
 import fs from "node:fs/promises";
 import path from "node:path";
-import { parseMessages } from "../../markdown.js";
 import type { WorkspaceInfo } from "../../types.js";
 import { sectionChunks } from "./chunks.js";
 import { MEMORY_SOURCE_AUTHORITIES, type MemorySource } from "./contract.js";
 import {
-  definedFiles,
-  readRegularFile,
-  rootRelativePath,
-  sha256Hex,
-  sourceHash,
-  type RegularFile
-} from "./files.js";
+  FileSession,
+  type MemoryFilePort,
+  type SourceFile
+} from "./file-session.js";
+import { rootRelativePath, type RegularFile } from "./files.js";
+import { memorySourcesOf, type SourceIdentity } from "./identity.js";
 import { sectionsOrOverview } from "./sections.js";
-import { readClosedThreads, type ClosedThread } from "./threads.js";
+import {
+  ARTIFACTS_DIRECTORY,
+  artifactMessageIdsOf,
+  resolveClosedThreads,
+  type ClosedThread
+} from "./threads.js";
 
-const ARTIFACTS_DIRECTORY = "artifacts";
 const ARTIFACT_LEVELS = [2];
 
 // Top-level Markdown artifacts of closed threads. Open threads have no
-// SUMMARY.md and are not listed by readClosedThreads.
-export async function readArtifactSources(
-  info: WorkspaceInfo
-): Promise<MemorySource[]> {
-  const threads = await readClosedThreads(info);
+// SUMMARY.md and are not listed by resolveClosedThreads.
+export async function artifactIdentities(
+  info: WorkspaceInfo,
+  session: FileSession,
+  threads: readonly ClosedThread[]
+): Promise<SourceIdentity[]> {
   const groups = await Promise.all(
-    threads.map((thread) => threadArtifactSources(info, thread))
+    threads.map((thread) => threadArtifactIdentities(info, session, thread))
   );
   return groups.flat();
 }
 
-async function threadArtifactSources(
+export async function readArtifactSources(
   info: WorkspaceInfo,
-  thread: ClosedThread
+  port?: MemoryFilePort
 ): Promise<MemorySource[]> {
+  const session = new FileSession(info.rootPath, port);
+  const threads = await resolveClosedThreads(info, session);
+  return memorySourcesOf(await artifactIdentities(info, session, threads));
+}
+
+async function threadArtifactIdentities(
+  info: WorkspaceInfo,
+  session: FileSession,
+  thread: ClosedThread
+): Promise<SourceIdentity[]> {
   const directory = path.join(thread.threadPath, ARTIFACTS_DIRECTORY);
   const stats = await fs.lstat(directory).catch(() => undefined);
   if (!stats?.isDirectory() || stats.isSymbolicLink()) return [];
   const names = await markdownNames(directory);
-  const files = await Promise.all(
-    names.map((name) =>
-      readRegularFile(info.rootPath, path.join(directory, name))
-    )
+  const opened = await Promise.all(
+    names.map(async (name) => ({
+      name,
+      file: await session.file(path.join(directory, name))
+    }))
   );
-  return definedFiles(files).map((file) => artifactSource(info, thread, file));
+  return opened
+    .filter(
+      (item): item is { name: string; file: SourceFile } =>
+        item.file !== undefined
+    )
+    .map((item) => artifactIdentity(info, thread, item.name, item.file));
 }
 
 async function markdownNames(directory: string): Promise<string[]> {
@@ -59,15 +78,16 @@ async function markdownNames(directory: string): Promise<string[]> {
     .sort();
 }
 
-function artifactSource(
+function artifactIdentity(
   info: WorkspaceInfo,
   thread: ClosedThread,
-  file: RegularFile
-): MemorySource {
-  const fileName = path.basename(file.path);
-  const markdown = file.bytes.toString("utf8");
+  fileName: string,
+  file: SourceFile
+): SourceIdentity {
   const title = `${thread.title} / ${fileName}`;
-  const messageId = artifactMessageId(thread.chat, fileName);
+  const messageId = thread.artifactMessageIds.get(
+    `${ARTIFACTS_DIRECTORY}/${fileName}`
+  );
   return {
     sourceType: "artifact",
     threadId: thread.threadId,
@@ -76,18 +96,17 @@ function artifactSource(
     summaryPath: thread.summaryPath,
     relativeSummaryPath: thread.relativeSummaryPath,
     reference: thread.reference,
-    markdown,
     sourcePath: rootRelativePath(info, file.path),
-    sourceSha256: sha256Hex(file.bytes),
-    // The linking message is part of the source hash, so a changed link re-indexes the file.
-    sha256: sourceHash(markdown, `${title}\0messageId=${messageId ?? ""}`),
-    mtimeMs: file.mtimeMs,
     authority: MEMORY_SOURCE_AUTHORITIES.artifact,
-    chunks: sectionChunks(
-      `${thread.threadId}:artifact:${fileName}:source`,
-      sectionsOrOverview(markdown, ARTIFACT_LEVELS),
-      { artifactFileName: fileName, messageId }
-    )
+    // The linking message is part of the source hash, so a changed link re-indexes the file.
+    hashTitle: `${title}\0messageId=${messageId ?? ""}`,
+    file,
+    chunks: (markdown) =>
+      sectionChunks(
+        `${thread.threadId}:artifact:${fileName}:source`,
+        sectionsOrOverview(markdown, ARTIFACT_LEVELS),
+        { artifactFileName: fileName, messageId }
+      )
   };
 }
 
@@ -100,9 +119,7 @@ export function artifactMessageId(
   fileName: string
 ): string | undefined {
   if (chat === undefined) return undefined;
-  const target = `${ARTIFACTS_DIRECTORY}/${fileName}`;
-  const message = parseMessages(chat.bytes.toString("utf8")).find((item) =>
-    item.artifacts.includes(target)
+  return artifactMessageIdsOf(chat.bytes.toString("utf8")).get(
+    `${ARTIFACTS_DIRECTORY}/${fileName}`
   );
-  return message?.id;
 }

@@ -2,7 +2,8 @@ import { OperationError } from "../operation-error.js";
 import type { WorkspaceInfo } from "../types.js";
 import { LanceDbMemoryVectorStore, readMemoryManifest } from "./store.js";
 import { rebuildAllMemory, reconcileMemory } from "./rebuild-operations.js";
-import { purgeUnusedMemory, readMemoryMaintenance } from "./maintenance.js";
+import { purgeUnusedMemory } from "./maintenance.js";
+import { readMemoryStatusInWorkspace } from "./status-read.js";
 import { rankHybridMemoryHits, semanticRecallHits } from "./hybrid-ranking.js";
 import { CountingRerankingProvider } from "./counting-reranker.js";
 import { searchChannelsByLayer } from "./layered-search.js";
@@ -24,13 +25,6 @@ import {
   tryWithMemoryOperationLock,
   type MemoryRebuildAttempt
 } from "./rebuild-coordination.js";
-import {
-  buildMemoryStatus,
-  compareMemoryManifestSources,
-  memoryProvidersMatch
-} from "./status.js";
-import { readWorkspaceSettingsInWorkspace } from "./settings.js";
-import { INDEXED_LAYERS, readIndexedSources } from "./sources/index.js";
 import type {
   EmbeddingProvider,
   MemoryManifest,
@@ -42,6 +36,8 @@ import type {
   MemoryStatus,
   MemoryVectorStore
 } from "./types.js";
+
+export { readMemoryStatusInWorkspace };
 
 const DEFAULT_LIMIT = 5;
 
@@ -76,62 +72,6 @@ export async function prepareMemoryInWorkspace(
       "Another memory operation is already running."
     );
   return attempt.value;
-}
-
-export async function readMemoryStatusInWorkspace(
-  info: WorkspaceInfo,
-  options: MemoryOperationOptions
-): Promise<MemoryStatus> {
-  const store = memoryStore(options.store);
-  const provider = options.provider;
-  const [
-    manifest,
-    settings,
-    retrieverPrepared,
-    rerankerPrepared,
-    interpreterPrepared,
-    maintenance
-  ] = await Promise.all([
-    readMemoryManifest(info),
-    readWorkspaceSettingsInWorkspace(info),
-    provider.isPrepared(),
-    options.reranker.isPrepared(),
-    interpreterIsPrepared(options.interpreter),
-    readMemoryMaintenance(info)
-  ]);
-  const sources = await readIndexedSources(
-    info,
-    settings,
-    options.indexedLayers ?? INDEXED_LAYERS
-  );
-  const storeExists =
-    manifest?.records.length === 0 ||
-    (await store.exists(info, manifest?.generation));
-  const models = {
-    interpreterPrepared,
-    maintenance,
-    rerankerPrepared,
-    retrieverPrepared
-  };
-  if (!retrieverPrepared)
-    return buildMemoryStatus("model_missing", sources, manifest, models);
-  if (!manifest || !storeExists)
-    return buildMemoryStatus("missing", sources, manifest, models);
-  if (!memoryProvidersMatch(manifest, provider)) {
-    return buildMemoryStatus("incompatible", sources, manifest, models);
-  }
-
-  const stale = compareMemoryManifestSources(manifest, sources);
-  if (stale.stale) {
-    return {
-      ...buildMemoryStatus("stale", sources, manifest, models),
-      missingSummaryIds: stale.missingSummaryIds,
-      staleSummaryIds: stale.staleSummaryIds,
-      extraSummaryIds: stale.extraSummaryIds
-    };
-  }
-
-  return buildMemoryStatus("ready", sources, manifest, models);
 }
 
 export async function rebuildMemoryInWorkspace(
@@ -302,10 +242,3 @@ const memoryRebuildOperations: Record<
   full: rebuildAllMemory,
   incremental: reconcileMemory
 };
-
-async function interpreterIsPrepared(
-  interpreter: MemoryOperationOptions["interpreter"]
-): Promise<boolean> {
-  if (!interpreter) return true;
-  return interpreter.isPrepared();
-}

@@ -150,10 +150,14 @@ export async function getDaemonStatus(
 
   const daemonUrl = `http://${config.host}:${config.port}`;
   try {
-    const response = await fetch(new URL("/api/status", daemonUrl), {
-      headers: { authorization: `Bearer ${config.token}` },
-      signal: AbortSignal.timeout(1000)
-    });
+    // The light scope answers modules.daemon without reading any workspace, so the 1 s limit is enough.
+    const response = await fetch(
+      new URL("/api/status?scope=daemon", daemonUrl),
+      {
+        headers: { authorization: `Bearer ${config.token}` },
+        signal: AbortSignal.timeout(1000)
+      }
+    );
 
     if (!response.ok) {
       return {

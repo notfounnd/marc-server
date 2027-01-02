@@ -18,11 +18,7 @@ import { UiEventBus } from "./events.js";
 import { authorized, json, serveStatic, text } from "./http.js";
 import { patchDaemonRuntimeState } from "./lifecycle.js";
 import { startDaemonProcess } from "./run.js";
-import {
-  handleLeaseRequest,
-  installAutoIdleShutdown,
-  pruneExpiredLeases
-} from "./leases.js";
+import { handleLeaseRequest, installAutoIdleShutdown } from "./leases.js";
 import { handleDaemonRoute } from "./routes.js";
 import {
   createSessionPresence,
@@ -55,7 +51,8 @@ import {
 } from "./thread-store.js";
 import { createWorkspaceStore } from "./workspace-store.js";
 import { writeFileAtomically } from "../core/write-coordination.js";
-import { daemonStatus } from "./status.js";
+import { answerStatus, type WorkspaceStatusReader } from "./status.js";
+import { readWorkspaceStatus } from "../core/workspace.js";
 import { DaemonStore } from "./store.js";
 import { renderUi } from "./ui.js";
 
@@ -72,6 +69,8 @@ export type DaemonServerDependencies = {
   supervision?: Partial<SupervisionOptions>;
   /** The Codex host services. Production builds them; a test passes its own to reach the registry. */
   codexHosts?: CodexHostServices;
+  /** The status of each registered workspace, which the full status reads. Production reads the workspace; tests pass a counting fake. */
+  workspaceStatus?: WorkspaceStatusReader;
 };
 
 const DEFAULT_DAEMON_DEPENDENCIES: DaemonServerDependencies = {
@@ -204,21 +203,20 @@ export async function createDaemonServer(
     response.end(renderUi());
   }
 
-  async function handleStatus(response: http.ServerResponse): Promise<void> {
-    pruneExpiredLeases(leases);
-    await syncRuntimeState();
-    json(
-      response,
-      200,
-      await daemonStatus({
-        config,
-        store,
-        events,
-        leases,
-        startedAt,
-        lastExternalActivityAt
-      })
-    );
+  async function handleStatus(
+    response: http.ServerResponse,
+    url: URL
+  ): Promise<void> {
+    await answerStatus(response, url, {
+      config,
+      store,
+      events,
+      leases,
+      startedAt,
+      lastExternalActivityAt,
+      readWorkspaceStatus: dependencies.workspaceStatus ?? readWorkspaceStatus,
+      syncRuntimeState
+    });
   }
 
   const server = http.createServer(async (request, response) => {
@@ -252,7 +250,7 @@ export async function createDaemonServer(
       }
 
       if (request.method === "GET" && url.pathname === "/api/status") {
-        await handleStatus(response);
+        await handleStatus(response, url);
         return;
       }
 

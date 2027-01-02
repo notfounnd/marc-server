@@ -9,13 +9,12 @@ import type {
 import { sectionChunks } from "./chunks.js";
 import type { MemoryAuthority, MemorySource } from "./contract.js";
 import {
-  definedFiles,
-  readRegularFile,
-  rootRelativePath,
-  sha256Hex,
-  sourceHash,
-  type RegularFile
-} from "./files.js";
+  FileSession,
+  type MemoryFilePort,
+  type SourceFile
+} from "./file-session.js";
+import { rootRelativePath } from "./files.js";
+import { memorySourcesOf, type SourceIdentity } from "./identity.js";
 import { sectionsOrOverview } from "./sections.js";
 
 const DOCUMENT_AUTHORITIES: Record<
@@ -30,57 +29,90 @@ const MAX_FILES_PER_SOURCE = 200;
 const DOCUMENT_LEVELS = [2];
 const SKIPPED_NAMES = new Set([".marc", "node_modules"]);
 
-type DocumentFile = {
-  file: RegularFile;
+type DocumentEntry = {
+  file: SourceFile;
+  title: string;
   authority: MemoryAuthority;
 };
 
 // Documents configured in settings.memory.documentSources. Links are never
 // followed, and a source that is missing or unreadable yields nothing.
-export async function readDocumentSources(
+export async function documentIdentities(
   info: WorkspaceInfo,
-  settings: WorkspaceSettings
-): Promise<MemorySource[]> {
+  settings: WorkspaceSettings,
+  session: FileSession
+): Promise<SourceIdentity[]> {
   const groups = await Promise.all(
-    settings.memory.documentSources.map((entry) => documentFilesOf(info, entry))
+    settings.memory.documentSources.map((entry) =>
+      documentEntriesOf(info, session, entry)
+    )
   );
-  const byPath = new Map<string, DocumentFile>();
+  const byPath = new Map<string, DocumentEntry>();
   for (const document of groups.flat()) {
     const key = rootRelativePath(info, document.file.path);
     if (!byPath.has(key)) byPath.set(key, document);
   }
-  return [...byPath.values()].map((document) => documentSource(info, document));
+  return [...byPath.values()].map((document) =>
+    documentIdentity(info, document)
+  );
 }
 
-async function documentFilesOf(
+export async function readDocumentSources(
   info: WorkspaceInfo,
+  settings: WorkspaceSettings,
+  port?: MemoryFilePort
+): Promise<MemorySource[]> {
+  const session = new FileSession(info.rootPath, port);
+  return memorySourcesOf(await documentIdentities(info, settings, session));
+}
+
+async function documentEntriesOf(
+  info: WorkspaceInfo,
+  session: FileSession,
   entry: WorkspaceDocumentSource
-): Promise<DocumentFile[]> {
+): Promise<DocumentEntry[]> {
   const root = resolveRoot(info, entry.path);
   if (!root) return [];
   const stats = await fs.lstat(root).catch(() => undefined);
   if (!stats || stats.isSymbolicLink()) return [];
   const authority = DOCUMENT_AUTHORITIES[entry.authority];
-  if (stats.isFile()) return documentFile(info.rootPath, root, authority);
+  if (stats.isFile())
+    return entriesOf(session, [root].filter(isMarkdown), authority);
   if (!stats.isDirectory()) return [];
   const paths = (await markdownPaths(root, 1))
     .sort()
     .slice(0, MAX_FILES_PER_SOURCE);
-  const files = await Promise.all(
-    paths.map((filePath) => readRegularFile(info.rootPath, filePath))
-  );
-  return definedFiles(files).map((file) => ({ file, authority }));
+  return entriesOf(session, paths, authority);
 }
 
-async function documentFile(
-  rootPath: string,
+async function entriesOf(
+  session: FileSession,
+  filePaths: readonly string[],
+  authority: MemoryAuthority
+): Promise<DocumentEntry[]> {
+  const entries = await Promise.all(
+    filePaths.map((filePath) => entryOf(session, filePath, authority))
+  );
+  return entries.filter((entry): entry is DocumentEntry => entry !== undefined);
+}
+
+async function entryOf(
+  session: FileSession,
   filePath: string,
   authority: MemoryAuthority
-): Promise<DocumentFile[]> {
-  if (!filePath.endsWith(".md")) return [];
-  const file = await readRegularFile(rootPath, filePath);
-  if (!file) return [];
-  return [{ file, authority }];
+): Promise<DocumentEntry | undefined> {
+  const file = await session.file(filePath);
+  const facts = await file?.facts("document", documentFactsOf);
+  if (!file || !facts) return undefined;
+  return {
+    file,
+    title: facts.heading ?? path.basename(file.path),
+    authority
+  };
+}
+
+function isMarkdown(filePath: string): boolean {
+  return filePath.endsWith(".md");
 }
 
 function resolveRoot(
@@ -126,14 +158,12 @@ async function entryMarkdownPaths(
   return markdownPaths(entryPath, depth + 1);
 }
 
-function documentSource(
+function documentIdentity(
   info: WorkspaceInfo,
-  document: DocumentFile
-): MemorySource {
-  const { file, authority } = document;
-  const markdown = file.bytes.toString("utf8");
+  document: DocumentEntry
+): SourceIdentity {
+  const { file, title, authority } = document;
   const sourcePath = rootRelativePath(info, file.path);
-  const title = headingTitle(markdown) ?? path.basename(file.path);
   const threadId = `@document/${sourcePath}`;
   return {
     sourceType: "document",
@@ -142,17 +172,20 @@ function documentSource(
     summaryPath: file.path,
     relativeSummaryPath: sourcePath,
     reference: sourcePath,
-    markdown,
     sourcePath,
-    sourceSha256: sha256Hex(file.bytes),
-    sha256: sourceHash(markdown, title),
-    mtimeMs: file.mtimeMs,
     authority,
-    chunks: sectionChunks(
-      `${threadId}:source`,
-      sectionsOrOverview(markdown, DOCUMENT_LEVELS)
-    )
+    hashTitle: title,
+    file,
+    chunks: (markdown) =>
+      sectionChunks(
+        `${threadId}:source`,
+        sectionsOrOverview(markdown, DOCUMENT_LEVELS)
+      )
   };
+}
+
+function documentFactsOf(markdown: string): { heading: string | undefined } {
+  return { heading: headingTitle(markdown) };
 }
 
 function headingTitle(markdown: string): string | undefined {

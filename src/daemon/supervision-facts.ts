@@ -18,6 +18,7 @@ import { hostedListeningFor } from "./listener-hosted.js";
 import { turnRunningOf } from "../core/codex-queue-listening.js";
 import { queueListeningFor } from "./listener-queue.js";
 import { delegatedListeningFor } from "./listener-verify.js";
+import type { SessionPresence } from "./presence.js";
 import type { SessionServices } from "./session-views.js";
 import { probeFor } from "./session-views.js";
 import type { ThreadFile } from "./thread-store.js";
@@ -118,6 +119,37 @@ export function judgedProbeOf(probe: SlotState): SlotState {
 }
 
 /**
+ * The presence of one Codex judgment. Its three reads start together here, so they overlap instead of running one
+ * process after another, and the judgment keeps these promises until it ends. The cache window counts from the start
+ * of a read, so a read that outlasts it would otherwise be read again while the judgment waits for it. The promises
+ * never reject: a failed read resolves to unavailable. Every other member is the presence itself.
+ */
+function readOncePresenceOf(presence: SessionPresence): SessionPresence {
+  const agents = presence.agents();
+  const hostTable = presence.hostTable();
+  const codexProcesses = presence.codexProcesses();
+  return {
+    ...presence,
+    agents: () => agents,
+    hostTable: () => hostTable,
+    codexProcesses: () => codexProcesses
+  };
+}
+
+/**
+ * The sessions the slot judgment reads from. A Codex slot reads through the presence that starts its reads once, and
+ * only inside this judgment. The acquire that follows reads through the normal presence, so an expired proof is read
+ * again before the session is taken.
+ */
+function judgmentSessionsOf(
+  sessions: SessionServices,
+  binding: SessionBinding
+): SessionServices {
+  if (binding.client !== "codex") return sessions;
+  return { ...sessions, presence: readOncePresenceOf(sessions.presence) };
+}
+
+/**
  * The slot facts one judgment reads. It runs inside the thread's queue, so the file is the one it writes. An
  * occupant counts as identity-verified only when its process matches the owner's pid, start and session,
  * which is the owner_listed reason of the derived state. A verified delegated wait counts as listening in
@@ -130,17 +162,18 @@ export async function slotFactsOf(
   file: ThreadFile
 ): Promise<SlotFacts> {
   if (binding === undefined) return UNBOUND;
-  const state = judgedProbeOf(await probeFor(sessions, workspace)(binding));
+  const judged = judgmentSessionsOf(sessions, binding);
+  const state = judgedProbeOf(await probeFor(judged, workspace)(binding));
   const delegated = await delegatedListeningFor(
-    sessions,
+    judged,
     workspace,
     binding.threadId,
     file,
     binding.profile
   );
-  const hosted = await hostedListeningFor(sessions.hosted, workspace, binding);
+  const hosted = await hostedListeningFor(judged.hosted, workspace, binding);
   const queue = await queueListeningFor(
-    sessions.presence,
+    judged.presence,
     workspace,
     binding,
     turnRunningOf(state)
@@ -151,7 +184,7 @@ export async function slotFactsOf(
       ...state.details,
       listening: state.details.listening || delegated || hosted || queue
     },
-    sameHost: binding.hostId === sessions.presence.hostId,
+    sameHost: binding.hostId === judged.presence.hostId,
     identityVerified:
       state.state === "online" && state.details.reason === "owner_listed",
     occupantProven: occupantProvenOf(state),

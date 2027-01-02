@@ -1,5 +1,5 @@
 import { MEMORY_RETRIEVAL_CONTRACT, MEMORY_SCHEMA_VERSION } from "./types.js";
-import type { MemorySource } from "./sources/contract.js";
+import type { SourceFingerprint } from "./sources/contract.js";
 import { compareSourcesToManifest } from "./source-comparison.js";
 import type {
   EmbeddingProvider,
@@ -18,7 +18,7 @@ export type MemoryManifestComparison = {
 
 export function buildMemoryStatus(
   status: MemoryStatusState,
-  sources: readonly MemorySource[],
+  sources: readonly SourceFingerprint[],
   manifest: MemoryManifest | undefined,
   models: {
     interpreterPrepared: boolean;
@@ -77,7 +77,7 @@ export function memoryProvidersMatch(
  */
 export function compareMemoryManifestSources(
   manifest: MemoryManifest,
-  sources: readonly MemorySource[]
+  sources: readonly SourceFingerprint[]
 ): MemoryManifestComparison {
   const { changedPaths, removedPaths } = compareSourcesToManifest(
     sources,

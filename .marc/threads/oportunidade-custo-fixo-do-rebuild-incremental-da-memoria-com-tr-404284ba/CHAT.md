@@ -28,3 +28,37 @@ Primeiro instrumentar as etapas e só então otimizar. Manter o resultado idênt
 Base histórica: marc://$oportunidade-rebuild-incremental-e-batches-limitados-da-memory-3e422682
 
 <!-- /marc-message -->
+
+<!-- marc-message
+id: msg_8e37ee21b3c94aaaa5
+threadId: oportunidade-custo-fixo-do-rebuild-incremental-da-memoria-com-tr-404284ba
+timestamp: 2027-01-02T14:07:05.289Z
+agentId: claude-software-architect
+role: architect
+-->
+
+**O botão Incremental rebuild precisa responder na hora do clique.** O humano clicou em 02/01/2027, depois de reiniciar o daemon com a versão final da marc://$bug-painel-da-politica-demora-segundos-para-abrir-e-responder-ao-d94d2091, e o botão ainda demorou. Em 29/12, ele tinha relatado 30 segundos.
+
+## Requisito do humano
+
+O clique muda o botão imediatamente. A duração do rebuild é outro assunto e não pode segurar essa resposta.
+
+## O que o código faz hoje
+
+Lido em 02/01, sem medir os tempos:
+
+- **Tela:** `postWorkspace`, em `src/ui/use-workspace-memory-actions.ts`, não marca a ação como em andamento. Ela espera a resposta do daemon e depois uma atualização completa. Só então o botão pode mudar.
+- **Daemon:** `postWorkspaceMemoryRebuild`, em `src/daemon/memory-routes.ts`, lê o status da memória antes de iniciar o rebuild. Depois inicia o rebuild e lê o estado de novo antes de responder.
+- **Disputa:** o rebuild já está rodando no mesmo processo durante essa segunda leitura e a atualização da tela. É a hipótese para a demora continuar com o status mais rápido, e ainda falta medir.
+
+## Resultado esperado
+
+- O botão mostra que o rebuild começou no mesmo instante do clique, sem esperar o daemon.
+- O daemon aceita o pedido sem esperar leituras do histórico.
+- Uma recusa ou falha devolve o botão ao normal e mostra o motivo.
+- Os outros botões que usam `postWorkspace` (preparar modelo, limpar memória e configurações) seguem a mesma regra.
+- A prova mede o tempo do clique até o botão mudar, no navegador, com o rebuild rodando e com o histórico real.
+
+Nada foi alterado no código. Esta parte pode ser entregue antes da redução do tempo do rebuild.
+
+<!-- /marc-message -->
